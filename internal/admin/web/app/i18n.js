@@ -1,13 +1,13 @@
 // RF4 管理后台 · 轻量 i18n：字典 + 取文案 + 回退，不引任何依赖。
 // 口径：zh 原文是「用户看得到的字」，其余语言按 key 对齐；缺值时按 LANGS 顺序往前回退
-// （en → zh 原文），永远不空白、不露 key。
-// 资源文件：locales/zh.json（原文）、locales/en.json（校验用），
+// （ru → en → zh 原文），永远不空白、不露 key。
+// 资源文件：locales/zh.json（原文）、locales/en.json、locales/ru.json（校验用），
 // locales.data.js（生成物，浏览器加载用，源 tools/gen_admin_i18n.py）。
-import { ZH, EN, TEMPLATES } from './locales.data.js';
+import { ZH, EN, RU, TEMPLATES } from './locales.data.js';
 
 // 受支持语言，顺序即回退顺序（前面的缺值得往后借）。必须与 Go 侧 langSpecs 一致：
-// internal/admin/lang_page.go 与 internal/admin/i18n_langs_test.cjs 会核对这张表。
-export const LANGS = ['zh', 'en'];
+// internal/admin/lang_page.go 与 internal/admin/lang_page_test.go 会核对这张表。
+export const LANGS = ['zh', 'en', 'ru'];
 
 // 前端默认语言与未知取值的兜底，与 Go 侧 defaultLang 同值。
 export const DEFAULT_LANG = 'zh';
@@ -15,7 +15,7 @@ export const DEFAULT_LANG = 'zh';
 export const LANG = LANGS.includes(window.__LANG__) ? window.__LANG__ : DEFAULT_LANG;
 
 // 每种语言一份 key → 值。zh 是原文（值为中文），其余是译文。
-const BY_LANG = { zh: ZH, en: EN };
+const BY_LANG = { zh: ZH, en: EN, ru: RU };
 
 // 当前语言的回退链：自己 → 更靠前的语言（含 zh 原文）。
 const CHAIN = LANGS.slice(0, LANGS.indexOf(LANG) + 1).reverse();
@@ -54,8 +54,8 @@ function fill(s, vars) {
   return String(s).replace(/\{(\w+)\}/g, (m, n) => (vars[n] === undefined ? m : String(vars[n])));
 }
 
-// 带插值的文案：zh 正则 → 各语言模板。整句匹配才替换，避免把数据（玩家名、日志正文）误翻。
-// TEMPLATES 元素形如 [regex, en]，按 LANGS 中除 zh 外的顺序对齐。
+// 带插值的文案：zh 正则 → 各语言模板（en/ru）。整句匹配才替换，避免把数据（玩家名、日志正文）误翻。
+// TEMPLATES 元素形如 [regex, en, ru]，按 LANGS 中 languages（除 zh 外）的顺序对齐。
 const TEMPLATE_LANGS = LANGS.filter((l) => l !== 'zh');
 const TEMPLATE_RULES = TEMPLATES.map((row) => {
   const [re, ...tpls] = row;

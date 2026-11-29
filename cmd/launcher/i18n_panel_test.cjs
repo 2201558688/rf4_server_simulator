@@ -1,6 +1,6 @@
 // 9500 控制面板的内嵌译文引擎回归（不依赖浏览器）：
 //   服务端原文（st.last_error、日志正文）只加目标语言前缀，正文逐字保留；
-//   UI 文案仍然照常翻译；en 覆盖；zh 页不做任何替换。
+//   UI 文案仍然照常翻译；en / ru 都覆盖；zh 页不做任何替换。
 //   引擎从 panel.html 的 RF4-I18N 块里取出，跑的是真实代码。
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -26,7 +26,7 @@ function loadPanelTr(lang) {
   return win.__rf4Tr;
 }
 
-// 引擎块里抽出的字典与回退链，用来核对「en 缺值借 zh」这条口径真的存在。
+// 引擎块里抽出的字典与回退链，用来核对「ru 缺值借 en」这条口径真的存在。
 function loadEngineState(lang) {
   const engine = engineSource();
   const chain = engine.match(/var CHAIN = (\[[^\]]*\]);/);
@@ -41,7 +41,7 @@ function loadEngineState(lang) {
   return { tr: win.__rf4Tr, chain: JSON.parse(chain[1]), maps: new Function('return ' + mapsSrc)() };
 }
 
-for (const lang of ['en']) {
+for (const lang of ['en', 'ru']) {
   test(lang + ' 下 last_error 原文逐字保留，只翻前缀标签', () => {
     const tr = loadPanelTr(lang);
     const long = '写存档失败：角色 12345 的背包数据（第 3 页）校验不通过，已经回滚到上一个快照，请检查磁盘权限';
@@ -69,14 +69,38 @@ test('en 页面里 UI 文本零 CJK 的既有口径不变', () => {
   }
 });
 
+test('ru 下 UI 文案翻成俄文且零 CJK', () => {
+  const tr = loadPanelTr('ru');
+  for (const s of ['启动服务器', '可调参数', '运行日志', '返回首页', '管理后台']) {
+    const out = tr(s);
+    assert.equal(CJK.test(out), false, s + ' → ' + out + ' 仍含 CJK');
+    assert.notEqual(out, s, s + ' 没有命中 ru 译文');
+  }
+  // 俄文不是英文：这两条必须与 en 的输出不同，否则等于 ru 表被 en 覆盖了。
+  const en = loadPanelTr('en');
+  const ru = tr('启动服务器');
+  assert.notEqual(ru, en('启动服务器'), 'ru 与 en 输出相同，ru 表可能没生效：' + ru);
+  assert.match(ru, /[а-яА-Я]/, 'ru 输出里没有西里尔字母：' + ru);
+});
 
-test('回退链 en → zh，不认识的文本原样返回', () => {
-  const { chain, maps, tr } = loadEngineState('en');
-  assert.deepEqual(chain, ['en', 'zh'], '回退链不是 en→zh：' + JSON.stringify(chain));
-  assert.ok(maps.en, 'MAPS 缺 en');
-
+test('回退链 ru → en → zh：ru 缺的键借 en，不认识的文本原样返回', () => {
+  const { chain, maps, tr } = loadEngineState('ru');
+  assert.deepEqual(chain, ['ru', 'en', 'zh'], '回退链不是 ru→en→zh：' + JSON.stringify(chain));
+  assert.ok(maps.ru && maps.en, 'MAPS 缺 ru 或 en');
+  // 只在 en 表里的键，ru 页必须借到 en 的值。
+  const enOnly = Object.keys(maps.en).filter((k) => !(k in maps.ru));
+  for (const k of enOnly) {
+    assert.equal(tr(k), maps.en[k], 'ru 缺 ' + k + ' 时没有回退到 en');
+  }
   // 两本字典都不认识的文本原样返回，不能露 key、不能变空串。
   const unknown = '这句话不在任何字典里';
   assert.equal(tr(unknown), unknown, '不认识的文本应原样返回');
 });
 
+test('ru 与 en 的键集一致（缺译由回退链兜住，多出的键是笔误）', () => {
+  const { maps } = loadEngineState('ru');
+  const extra = Object.keys(maps.ru).filter((k) => !(k in maps.en));
+  assert.deepEqual(extra, [], 'ru 多出 en 里没有的键：' + extra.slice(0, 5).join(' | '));
+  const ruCjk = Object.keys(maps.ru).filter((k) => CJK.test(maps.ru[k]));
+  assert.deepEqual(ruCjk, [], 'ru 字典值仍含 CJK：' + ruCjk.slice(0, 5).join(' | '));
+});

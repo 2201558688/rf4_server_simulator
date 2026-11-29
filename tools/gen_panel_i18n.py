@@ -6,8 +6,8 @@
   本脚本把「引擎 + 按语言分组的字典 + 模板规则」重写在这对标记之间。
   标记不存在时，插到主 <script> 之前（一次性）。
 
-为什么按语言分组：原来是「中文 → 英文」一张平表，加第二门语言时没法表达
-「新语言缺这条就借 en、en 也缺就借 zh」。现在生成 MAPS = {en: {...}}
+为什么按语言分组：原来是「中文 → 英文」一张平表，加俄文时没法表达
+「ru 缺这条就借 en、en 也缺就借 zh」。现在生成 MAPS = {en: {...}, ru: {...}}
 再加一条 CHAIN（回退顺序），引擎按链取第一个有值的语言。
 
 覆盖检查（不依赖脆弱的 JS 语法解析）：
@@ -21,6 +21,7 @@
   python3 tools/gen_panel_i18n.py --check            # 只检查，不写文件
   python3 tools/gen_panel_i18n.py --repo /path/to/repo
   python3 tools/gen_panel_i18n.py --panel /path/to/panel.html
+  python3 tools/gen_panel_i18n.py --lang ru          # 只校验某一门语言是否跟上
 退出码：0 = 覆盖齐全；1 = 有缺译；2 = 结构问题（含找不到 panel.html）。
 """
 import argparse
@@ -35,14 +36,16 @@ DEFAULT_REPO = os.path.dirname(HERE)
 
 sys.path.insert(0, HERE)
 from panel_en import EN_BY_ZH, RULES, RAW_CAPTURE_PATTERNS  # noqa: E402
+from panel_ru import RU_BY_ZH, RU_RULES  # noqa: E402
 
 # 语言注册：code → (字典, 规则)。新增语言 = 加一个模块 + 在这里加一行。
 LANG_TABLES = {
     "en": (EN_BY_ZH, RULES),
+    "ru": (RU_BY_ZH, RU_RULES),
 }
 
 # 回退顺序：前面的缺值往后借，最后一档是 zh 原文（不在这张表里）。
-LANG_CHAIN = ["en", "zh"]
+LANG_CHAIN = ["ru", "en", "zh"]
 
 CJK_CLASS = "\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef"
 CJK_RUN = re.compile(r"[%s]+" % "".join(
@@ -56,10 +59,10 @@ END = "<!--RF4-I18N-END-->"
 
 ENGINE = r"""<script>window.RF4_LANG="zh";</script>
 <script>
-// 生成物：不要手改。源文件 tools/panel_en.py，生成命令 tools/gen_panel_i18n.py。
+// 生成物：不要手改。源文件 tools/panel_en.py + tools/panel_ru.py，生成命令 tools/gen_panel_i18n.py。
 // 口径：只翻「用户看得到的字」（文本节点 + title/placeholder/aria-label/alt）；
 // 日志正文、玩家数据不在字典里，因而保留中文。zh 页不做任何替换。
-// 回退链：en → zh 原文。缺译不会露 key，也不会空白。
+// 回退链：ru → en → zh 原文。缺译不会露 key，也不会空白。
 (function () {
   var CHAIN = __CHAIN__;
   var MAPS = __MAPS__;
@@ -318,7 +321,7 @@ def main():
             return 2
 
     if missing:
-        print("先补 tools/panel_en.py 再生成（%d 条未覆盖）。" % len(missing))
+        print("先补 tools/panel_en.py / tools/panel_ru.py 再生成（%d 条未覆盖）。" % len(missing))
         return 1
     if args.check:
         print("check ok（未写文件）：%s" % panel)

@@ -11,7 +11,7 @@ import (
 // 只影响页面壳（<html lang>、window.__LANG__、语言切换控件）；文案本身在前端字典里。
 //
 // 语言是一张表而不是 if/else：加一门语言只改 langSpecs + 前端字典，
-// 判定、协商、控件、页面壳四处同时生效，不会有「加了新语言但某处仍当二元语言」的漏网。
+// 判定、协商、控件、页面壳四处同时生效，不会有「加了 ru 但某处仍当二元语言」的漏网。
 
 const langCookieMaxAge = 31536000 // 一年，按简报标准 7 的口径
 
@@ -31,6 +31,7 @@ type langSpec struct {
 var langSpecs = []langSpec{
 	{code: "zh", htmlLang: "zh-CN", title: "RF4 管理后台", native: "中文", aria: "语言 / Language", accept: []string{"zh"}},
 	{code: "en", htmlLang: "en", title: "RF4 Admin Console", native: "EN", aria: "Language", accept: []string{"en"}},
+	{code: "ru", htmlLang: "ru", title: "RF4 · Панель управления", native: "RU", aria: "Язык", accept: []string{"ru"}},
 }
 
 // langByCode 按 code 取语言；未注册返回 nil。
@@ -56,8 +57,8 @@ func langCodes() []string {
 
 // langFromRequest 返回本次请求生效的语言，以及是否来自 ?lang=（来自参数时要回写 cookie）。
 //
-// Accept-Language 按浏览器给的顺序取第一个可识别的主语言标签；
-// 例如 "en-US,en;q=0.9,zh-CN;q=0.8" → en；"fr-FR,en;q=0.5" → en（跳过不认识的 fr）。
+// Accept-Language 按权重与出现顺序取第一个可识别的主语言标签；
+// 例如 "ru-RU,ru;q=0.9,en;q=0.8" → ru；"fr-FR,ru;q=0.5" → ru（跳过不认识的 fr）。
 func langFromRequest(r *http.Request) (string, bool) {
 	if v := r.URL.Query().Get("lang"); isLang(v) {
 		return v, true
@@ -83,7 +84,7 @@ func langFromRequest(r *http.Request) (string, bool) {
 }
 
 // 切换控件：当前语言显示本语言字样，其余显示语言代码。
-// 非 zh 页不出现中文（含 aria-label），保证「en 页文本节点零 CJK」这条口径成立。
+// 非 zh 页不出现中文（含 aria-label），保证「en/ru 页文本节点零 CJK」这条口径成立。
 func langSwitchHTML(lang string) string {
 	cur := langByCode(lang)
 	if cur == nil {

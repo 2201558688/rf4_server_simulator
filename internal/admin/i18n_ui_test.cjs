@@ -15,7 +15,7 @@ const read = (p) => fs.readFileSync(path.join(webRoot, p), 'utf8');
 // locales.data.js 是 ESM（export const ...），这里去掉 export 关键字后在本地求值。
 function loadDict() {
   const src = read('app/locales.data.js').replace(/^export const /gm, 'const ');
-  return new Function(src + '\n;return { ZH, EN, TEMPLATES };')();
+  return new Function(src + '\n;return { ZH, EN, RU, TEMPLATES };')();
 }
 
 // i18n.js 同理：去掉 import 行与 export 关键字，把字典作为参数注入，求值得到真实的 tr()。
@@ -25,8 +25,8 @@ function loadTr(dict, lang) {
     .replace(/^export /gm, '');
   const doc = { body: {}, createTreeWalker: undefined, title: '' };
   const win = { __LANG__: lang };
-  return new Function('ZH', 'EN', 'TEMPLATES', 'window', 'document', src + '\n;return { tr, LANGS, DEFAULT_LANG };')(
-    dict.ZH, dict.EN, dict.TEMPLATES, win, doc,
+  return new Function('ZH', 'EN', 'RU', 'TEMPLATES', 'window', 'document', src + '\n;return { tr, LANGS, DEFAULT_LANG };')(
+    dict.ZH, dict.EN, dict.RU, dict.TEMPLATES, win, doc,
   );
 }
 
@@ -46,7 +46,7 @@ function noticeText() {
   return Buffer.from(s, 'latin1').toString('utf8');
 }
 
-test('en 公告条可见文本零 CJK，拆出的两个节点都命中译文', () => {
+test('en / ru 公告条可见文本零 CJK，拆出的两个节点都命中译文', () => {
   const dict = loadDict();
   const txt = noticeText();
   const p = txt.lastIndexOf('：');
@@ -56,7 +56,7 @@ test('en 公告条可见文本零 CJK，拆出的两个节点都命中译文', (
   const wholeKey = Object.keys(dict.ZH).find((k) => dict.ZH[k] === txt);
   assert.ok(wholeKey, '字典里没有公告整句的 zh 原文');
 
-  for (const lang of ['en']) {
+  for (const lang of ['en', 'ru']) {
     const tr = loadTr(dict, lang).tr;
     const [headT, tailT] = [tr(head), tr(tail)];
     assert.equal(CJK.test(headT), false, `${lang} 公告前半段仍是中文：${headT}`);
@@ -64,12 +64,12 @@ test('en 公告条可见文本零 CJK，拆出的两个节点都命中译文', (
     assert.equal(CJK.test(headT + tailT), false, `${lang} 公告条可见文本仍是中文：${headT}${tailT}`);
     assert.notEqual(headT, head, `${lang} 公告前半段没有命中译文`);
     assert.notEqual(tailT, tail, `${lang} 公告后半段没有命中译文`);
-    const all = dict.EN;
+    const all = lang === 'en' ? dict.EN : dict.RU;
     assert.ok(all[wholeKey] && !CJK.test(all[wholeKey]), `公告整句缺 ${lang} 译文：${wholeKey}`);
   }
 
   const n = Object.keys(dict.ZH).length;
-  console.log(`dict: zh=${n} en=${Object.keys(dict.EN).length} templates=${dict.TEMPLATES.length}`);
+  console.log(`dict: zh=${n} en=${Object.keys(dict.EN).length} ru=${Object.keys(dict.RU).length} templates=${dict.TEMPLATES.length}`);
 });
 
 test('模板正则都以 $ 结尾，长中文串不会被截断替换', () => {
@@ -83,7 +83,37 @@ test('模板正则都以 $ 结尾，长中文串不会被截断替换', () => {
   assert.equal(tr(data), data, '长中文串被模板改写了');
 });
 
+test('三语言字典键集相等，ru 零 CJK 零空值', () => {
+  const dict = loadDict();
+  const zhKeys = Object.keys(dict.ZH).sort();
+  assert.deepEqual(Object.keys(dict.EN).sort(), zhKeys, 'zh / en 键集不相等');
+  assert.deepEqual(Object.keys(dict.RU).sort(), zhKeys, 'zh / ru 键集不相等');
 
+  const cjk = [];
+  const empty = [];
+  for (const [k, v] of Object.entries(dict.RU)) {
+    if (typeof v !== 'string') { empty.push(k); continue; }
+    if (CJK.test(v)) cjk.push(`${k} → ${v}`);
+    if (!v.trim() && dict.ZH[k].trim()) empty.push(k);
+  }
+  assert.deepEqual(cjk, [], `ru 译文仍含 CJK：${cjk.slice(0, 5).join(' | ')}`);
+  assert.deepEqual(empty, [], `ru 译文为空：${empty.slice(0, 5).join(' | ')}`);
+});
+
+test('ru 页面能把既有中文整句翻成俄文，缺 ru 的条目回退 en', () => {
+  const dict = loadDict();
+  const { tr } = loadTr(dict, 'ru');
+  // 公告整句（字典里最长的复合文案之一）必须变成俄文。
+  const txt = noticeText();
+  assert.equal(CJK.test(tr(txt)), false, `ru 公告仍是中文：${tr(txt)}`);
+  // 带插值的整句走模板。
+  const out = tr('5 分钟前');
+  assert.equal(CJK.test(out), false, `ru 模板未生效：${out}`);
+  assert.notEqual(out, '5 分钟前');
+  // zh 页不做任何替换。
+  const zh = loadTr(dict, 'zh').tr;
+  assert.equal(zh('总览'), '总览');
+});
 
 test('i18n.js 的 LANGS 与 Go 侧 langSpecs 同源', () => {
   const { LANGS, DEFAULT_LANG } = loadTr(loadDict(), 'zh');
@@ -92,6 +122,7 @@ test('i18n.js 的 LANGS 与 Go 侧 langSpecs 同源', () => {
   const codes = [...block.matchAll(/\{code:\s*"([a-z]{2})"/g)].map((m) => m[1]);
   assert.deepEqual(LANGS, ['zh', ...codes.slice(1)], `前端 LANGS=${LANGS}，Go langSpecs=${codes}`);
   assert.equal(codes[0], 'zh', 'Go 侧第一门语言必须是 zh 原文');
+  assert.ok(codes.includes('ru'), 'Go 侧语言表缺 ru');
   const def = go.match(/const defaultLang = "([a-z]{2})"/);
   assert.ok(def, 'lang_page.go 里找不到 defaultLang');
   assert.equal(DEFAULT_LANG, def[1], '前端 DEFAULT_LANG 与 Go defaultLang 不一致');

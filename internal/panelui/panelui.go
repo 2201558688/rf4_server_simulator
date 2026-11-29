@@ -10,7 +10,7 @@ import (
 // 所以同一台机器上两个端口的语言偏好是共用的（cookie Path=/，同源）。
 //
 // 这里只改「页面壳」：<html lang>、<title>、window.RF4_LANG、顶栏语言切换控件。
-// 文案本身在 panel.html 的内嵌字典（生成物，源文件 tools/panel_en.py）。
+// 文案本身在 panel.html 的内嵌字典（生成物，源文件 tools/panel_ru.py / tools/panel_en.py）。
 //
 // 为什么单独成包：cmd/launcher 整包 import golang.org/x/sys/windows，Linux 上编译不了，
 // 于是包内的语言判定与页面壳渲染没有可跑的测试。这里不依赖 windows、不碰启动器其它逻辑，
@@ -38,6 +38,8 @@ type langSpec struct {
 var langs = []langSpec{
 	{code: "zh", htmlLang: "zh-CN", title: "RF4 本地服务器", native: "中文", aria: "语言 / Language", accept: []string{"zh"}},
 	{code: "en", htmlLang: "en", title: "RF4 Local Server", native: "EN", aria: "Language", accept: []string{"en"}},
+	// 俄文页的 <title> 不能含中文，否则 en/ru 页「零 CJK」的口径在这里破功。
+	{code: "ru", htmlLang: "ru", title: "RF4 · Локальный сервер", native: "RU", aria: "Язык", accept: []string{"ru"}},
 }
 
 func langByCode(code string) *langSpec {
@@ -78,7 +80,7 @@ func LangFromRequest(r *http.Request) (string, bool) {
 }
 
 // LangSwitchHTML 生成语言切换控件。当前语言显示本语言字样，其余显示语言代码，
-// 保证「en 页文本节点零 CJK（含 aria-label）」与「中文页仍是中文」同时成立。
+// 保证「en/ru 页文本节点零 CJK（含 aria-label）」与「中文页仍是中文」同时成立。
 func LangSwitchHTML(lang string) string {
 	cur := langByCode(lang)
 	if cur == nil {
@@ -122,5 +124,5 @@ func RenderPanel(raw []byte, lang string) []byte {
 	return []byte(s)
 }
 
-// strconvQuote 只处理这里出现的裸属性值（zh-CN / en），无需引入 strconv。
+// strconvQuote 只处理这里出现的裸属性值（zh-CN / en / ru），无需引入 strconv。
 func strconvQuote(s string) string { return `"` + s + `"` }
