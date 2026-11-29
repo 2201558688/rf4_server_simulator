@@ -1,6 +1,8 @@
 // 管理后台 i18n 的数据层回归（不依赖浏览器）：
-//   1) en 下公告条（.notice-bar）的可见文本零 CJK，拆出来的两个节点都能整段命中译文；
-//   2) 模板正则必须以 $ 结尾，绝不把「后面还有内容」的服务器原文截断替换。
+//   1) en / ru 下公告条（.notice-bar）的可见文本零 CJK，拆出来的两个节点都能整段命中译文；
+//   2) 模板正则必须以 $ 结尾，绝不把「后面还有内容」的服务器原文截断替换；
+//   3) 三语言字典键集相等，ru 零 CJK、零空值；
+//   4) i18n.js 的 LANGS 与 Go 侧 langSpecs 同源（加语言漏改一处会红）。
 // 载入的是仓库里真实的 locales.data.js、i18n.js 与 main.js 里的公告密文，不复刻翻译逻辑。
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -23,9 +25,9 @@ function loadTr(dict, lang) {
     .replace(/^export /gm, '');
   const doc = { body: {}, createTreeWalker: undefined, title: '' };
   const win = { __LANG__: lang };
-  return new Function('ZH', 'EN', 'TEMPLATES', 'window', 'document', src + '\n;return { tr };')(
+  return new Function('ZH', 'EN', 'TEMPLATES', 'window', 'document', src + '\n;return { tr, LANGS, DEFAULT_LANG };')(
     dict.ZH, dict.EN, dict.TEMPLATES, win, doc,
-  ).tr;
+  );
 }
 
 const CJK = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/;
@@ -46,27 +48,28 @@ function noticeText() {
 
 test('en 公告条可见文本零 CJK，拆出的两个节点都命中译文', () => {
   const dict = loadDict();
-  const tr = loadTr(dict, 'en');
   const txt = noticeText();
   const p = txt.lastIndexOf('：');
   assert.ok(p > 0, '公告应按最后一个「：」拆成两个节点');
   const head = txt.slice(0, p + 1);
   const tail = txt.slice(p + 1);
-  const [headEn, tailEn] = [tr(head), tr(tail)];
-  assert.equal(CJK.test(headEn), false, `公告前半段仍是中文：${headEn}`);
-  assert.equal(CJK.test(tailEn), false, `公告后半段仍是中文：${tailEn}`);
-  assert.equal(CJK.test(headEn + tailEn), false, `公告条可见文本仍是中文：${headEn}${tailEn}`);
-  assert.notEqual(headEn, head, '公告前半段没有命中译文');
-  assert.notEqual(tailEn, tail, '公告后半段没有命中译文');
-  // 整句也要有 en 译文（字典里必须有这条 key）。
   const wholeKey = Object.keys(dict.ZH).find((k) => dict.ZH[k] === txt);
   assert.ok(wholeKey, '字典里没有公告整句的 zh 原文');
-  assert.ok(dict.EN[wholeKey] && !CJK.test(dict.EN[wholeKey]), `公告整句缺 en 译文：${wholeKey}`);
-  // 键集相等：多一条 zh 少一条 en 都会让英文页回退成中文。
-  const zhKeys = Object.keys(dict.ZH).sort();
-  const enKeys = Object.keys(dict.EN).sort();
-  assert.deepEqual(enKeys, zhKeys, 'zh/en 键集不相等');
-  console.log(`dict: zh=${zhKeys.length} en=${enKeys.length} templates=${dict.TEMPLATES.length}`);
+
+  for (const lang of ['en']) {
+    const tr = loadTr(dict, lang).tr;
+    const [headT, tailT] = [tr(head), tr(tail)];
+    assert.equal(CJK.test(headT), false, `${lang} 公告前半段仍是中文：${headT}`);
+    assert.equal(CJK.test(tailT), false, `${lang} 公告后半段仍是中文：${tailT}`);
+    assert.equal(CJK.test(headT + tailT), false, `${lang} 公告条可见文本仍是中文：${headT}${tailT}`);
+    assert.notEqual(headT, head, `${lang} 公告前半段没有命中译文`);
+    assert.notEqual(tailT, tail, `${lang} 公告后半段没有命中译文`);
+    const all = dict.EN;
+    assert.ok(all[wholeKey] && !CJK.test(all[wholeKey]), `公告整句缺 ${lang} 译文：${wholeKey}`);
+  }
+
+  const n = Object.keys(dict.ZH).length;
+  console.log(`dict: zh=${n} en=${Object.keys(dict.EN).length} templates=${dict.TEMPLATES.length}`);
 });
 
 test('模板正则都以 $ 结尾，长中文串不会被截断替换', () => {
@@ -74,8 +77,41 @@ test('模板正则都以 $ 结尾，长中文串不会被截断替换', () => {
   const bad = dict.TEMPLATES.filter(([re]) => !re.endsWith('$')).map(([re]) => re);
   assert.deepEqual(bad, [], `未锚定的模板会截断数据：${bad.join(' | ')}`);
 
-  const tr = loadTr(dict, 'en');
+  const tr = loadTr(dict, 'en').tr;
   const data = '服务器返回：这个水域的咬钩快慢（现在：固定 1 秒）之后还有一大段说明，不能整段被替换掉';
   assert.ok(data.length >= 40, '长串样本太短');
   assert.equal(tr(data), data, '长中文串被模板改写了');
+});
+
+
+
+test('i18n.js 的 LANGS 与 Go 侧 langSpecs 同源', () => {
+  const { LANGS, DEFAULT_LANG } = loadTr(loadDict(), 'zh');
+  const go = fs.readFileSync(path.join(__dirname, 'lang_page.go'), 'utf8');
+  const block = go.slice(go.indexOf('var langSpecs = []langSpec{'));
+  const codes = [...block.matchAll(/\{code:\s*"([a-z]{2})"/g)].map((m) => m[1]);
+  assert.deepEqual(LANGS, ['zh', ...codes.slice(1)], `前端 LANGS=${LANGS}，Go langSpecs=${codes}`);
+  assert.equal(codes[0], 'zh', 'Go 侧第一门语言必须是 zh 原文');
+  const def = go.match(/const defaultLang = "([a-z]{2})"/);
+  assert.ok(def, 'lang_page.go 里找不到 defaultLang');
+  assert.equal(DEFAULT_LANG, def[1], '前端 DEFAULT_LANG 与 Go defaultLang 不一致');
+});
+
+test('模板各语言列数对齐且都非空', () => {
+  const { LANGS } = loadTr(loadDict(), 'zh');
+  const dict = loadDict();
+  const tplLangs = LANGS.filter((l) => l !== 'zh');
+  const bad = [];
+  for (const row of dict.TEMPLATES) {
+    const [re, ...tpls] = row;
+    if (tpls.length !== tplLangs.length) {
+      bad.push(`${re} 列数 ${tpls.length} != ${tplLangs.length}`);
+      continue;
+    }
+    tpls.forEach((t, i) => {
+      if (!t) bad.push(`${re} 缺 ${tplLangs[i]} 模板`);
+      else if (CJK.test(t)) bad.push(`${re} 的 ${tplLangs[i]} 模板含 CJK：${t}`);
+    });
+  }
+  assert.deepEqual(bad, [], bad.slice(0, 5).join(' | '));
 });

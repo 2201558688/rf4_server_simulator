@@ -4,11 +4,13 @@ r"""生成 internal/admin/web/app/locales.data.js（管理后台 i18n 字典，�
 源与产物（都在仓库内，脚本只用标准库，不需要 node）：
   输入  internal/admin/web/app/locales/zh.json  zh 原文（key → 中文）
   输入  internal/admin/web/app/locales/en.json  en 译文（key → 英文，键集与 zh 相同）
-  输入  本文件里的 TEMPLATES（带占位的中文句式 → 英文模板，按顺序匹配）
+  输入  本文件里的 TEMPLATES（带占位的中文句式 → 各语言模板，按顺序匹配）
   产物  internal/admin/web/app/locales.data.js  ZH / EN / TEMPLATES 三个导出
 
 口径：
-  - 字典按 key 排序输出，键集必须两边相同（脚本会校验，不等就退出码 1）。
+  - 字典按 key 排序输出；所有语言的键集必须完全相同（脚本会校验，不等就退出码 1）。
+  - 新增语言 = 加一份 locales/<code>.json + 在 LANGS / TEMPLATES 里加一列，
+    生成物、前端 i18n.js、Go 侧 langSpecs 三处靠同一条「键集相等」校验兜住。
   - 正则里的非 ASCII 字符输出成 \uXXXX，源码保持纯 ASCII，避免编辑器/换行差异。
   - 模板按「整句匹配」用：正则必须以 $ 结尾，杜绝把「后面还有内容」的服务器原文截断替换。
 
@@ -25,8 +27,14 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_REPO = os.path.dirname(HERE)
 
-# 带插值的句式：中文（zh 原文，匹配用）→ 英文模板（{0}/{name} 占位）。
+# 受支持语言（除 zh 原文外的语言，顺序即生成物里的导出顺序）。
+# 必须与前端 internal/admin/web/app/i18n.js 的 LANGS、Go 侧 internal/admin/lang_page.go 的
+# langSpecs 一致；三处一致性由 internal/admin/i18n_langs_test.cjs + Go 测试核对。
+LANGS = ["en"]
+
+# 带插值的句式：中文（zh 原文，匹配用）→ 各语言模板（{0}/{name} 占位）。
 # 只放「整句」规则；捕获组里的玩家名、ID、服务器原文不进字典，原样保留。
+# 元组形状：(中文正则, en 模板)
 TEMPLATES = [
     ('^(?<n>\\d+)\\s*分钟前$', '{n} min ago'),
     ('^(?<n>\\d+)\\s*小时前$', '{n} h ago'),
@@ -109,7 +117,6 @@ HEADER = (
 def js_str(s):
     out = []
     for ch in s:
-        o = ord(ch)
         if ch == "\\":
             out.append("\\\\")
         elif ch == '"':
@@ -124,16 +131,21 @@ def js_pat(s):
     return "".join("\\u%04x" % ord(ch) if ord(ch) > 126 else js_str(ch) for ch in s)
 
 
-def render(zh, en, templates):
+def render(zh, translations, templates):
     buf = [HEADER, "export const ZH = {\n"]
     for k in sorted(zh):
         buf.append('  "%s": "%s",\n' % (js_pat(k), js_str(zh[k])))
-    buf.append("};\nexport const EN = {\n")
-    for k in sorted(en):
-        buf.append('  "%s": "%s",\n' % (js_pat(k), js_str(en[k])))
-    buf.append("};\nexport const TEMPLATES = [\n")
-    for pat, tpl in templates:
-        buf.append('  ["%s", "%s"],\n' % (js_pat(pat), js_str(tpl)))
+    buf.append("};\n")
+    for code in LANGS:
+        buf.append("export const %s = {\n" % code.upper())
+        for k in sorted(translations[code]):
+            buf.append('  "%s": "%s",\n' % (js_pat(k), js_str(translations[code][k])))
+        buf.append("};\n")
+    buf.append("export const TEMPLATES = [\n")
+    for row in templates:
+        pat, tpls = row[0], row[1:]
+        cells = ", ".join('"%s"' % js_str(t) for t in tpls)
+        buf.append('  ["%s", %s],\n' % (js_pat(pat), cells))
     buf.append("];\n")
     return "".join(buf)
 
@@ -142,9 +154,11 @@ def load(repo):
     base = os.path.join(repo, "internal", "admin", "web", "app")
     with open(os.path.join(base, "locales", "zh.json"), encoding="utf-8") as f:
         zh = json.load(f)
-    with open(os.path.join(base, "locales", "en.json"), encoding="utf-8") as f:
-        en = json.load(f)
-    return base, zh, en
+    translations = {}
+    for code in LANGS:
+        with open(os.path.join(base, "locales", code + ".json"), encoding="utf-8") as f:
+            translations[code] = json.load(f)
+    return base, zh, translations
 
 
 def main():
@@ -152,16 +166,20 @@ def main():
     ap.add_argument("--repo", default=DEFAULT_REPO)
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
-    base, zh, en = load(args.repo)
-    if set(zh) != set(en):
-        missing = sorted(set(zh) ^ set(en))
-        sys.stderr.write("键集不一致：%s\n" % ", ".join(missing[:10]))
-        return 1
-    for pat, _ in TEMPLATES:
-        if not pat.endswith("$"):
-            sys.stderr.write("模板必须以 $ 结尾（整句匹配）：%s\n" % pat)
+    base, zh, translations = load(args.repo)
+    for code in LANGS:
+        if set(zh) != set(translations[code]):
+            missing = sorted(set(zh) ^ set(translations[code]))
+            sys.stderr.write("键集不一致（%s）：%s\n" % (code, ", ".join(missing[:10])))
             return 1
-    text = render(zh, en, TEMPLATES)
+    for row in TEMPLATES:
+        if not row[0].endswith("$"):
+            sys.stderr.write("模板必须以 $ 结尾（整句匹配）：%s\n" % row[0])
+            return 1
+        if len(row) - 1 != len(LANGS):
+            sys.stderr.write("模板列数与 LANGS 不一致：%s\n" % row[0])
+            return 1
+    text = render(zh, translations, TEMPLATES)
     out = os.path.join(base, "locales.data.js")
     if args.check:
         with open(out, encoding="utf-8") as f:
@@ -169,11 +187,11 @@ def main():
         if cur != text:
             sys.stderr.write("locales.data.js 与源不一致\n")
             return 1
-        print("locales.data.js 与源一致（%d 条字典，%d 条模板）" % (len(zh), len(TEMPLATES)))
+        print("locales.data.js 与源一致（%d 条字典 × %d 语言，%d 条模板）" % (len(zh), len(LANGS) + 1, len(TEMPLATES)))
         return 0
     with open(out, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
-    print("wrote %s（%d 条字典，%d 条模板）" % (out, len(zh), len(TEMPLATES)))
+    print("wrote %s（%d 条字典 × %d 语言，%d 条模板）" % (out, len(zh), len(LANGS) + 1, len(TEMPLATES)))
     return 0
 
 

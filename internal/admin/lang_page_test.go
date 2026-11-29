@@ -28,6 +28,8 @@ func TestLangFromRequestPrecedence(t *testing.T) {
 		{"非法 cookie 被忽略", "/", "de", "", "zh", false},
 		{"Accept-Language 取 en", "/", "", "en-US,en;q=0.9,zh-CN;q=0.8", "en", false},
 		{"Accept-Language 取 zh", "/", "", "zh-CN,zh;q=0.9,en;q=0.8", "zh", false},
+		{"Accept-Language 跳过不认识的再取 en", "/", "", "fr-FR,de;q=0.9,en;q=0.5", "en", false},
+		{"Accept-Language 顺序优先于权重", "/", "", "zh-CN;q=0.4,en;q=0.9", "zh", false},
 		{"无法识别时默认 zh", "/", "", "fr-FR,de;q=0.8", "zh", false},
 		{"什么都没带默认 zh", "/", "", "", "zh", false},
 	}
@@ -45,6 +47,35 @@ func TestLangFromRequestPrecedence(t *testing.T) {
 				t.Fatalf("lang=%q fromQuery=%v，期望 %q %v", lang, fromQuery, c.wantLang, c.wantFromQuery)
 			}
 		})
+	}
+}
+
+// 语言表是「加一门语言只加一行」的唯一真源：码集合必须与前端 i18n.js 的 LANGS 一致。
+// 前端那份在 internal/admin/i18n_ui_test.cjs 里比对，这里锁 Go 侧自己的契约。
+func TestLangSpecsCoverSupportedLanguages(t *testing.T) {
+	want := []string{"zh", "en"}
+	got := langCodes()
+	if len(got) != len(want) {
+		t.Fatalf("语言表 %v，期望 %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("语言表 %v，期望 %v", got, want)
+		}
+	}
+	for _, code := range got {
+		s := langByCode(code)
+		if s == nil {
+			t.Fatalf("langByCode(%q) 为空", code)
+		}
+		if s.htmlLang == "" || s.title == "" || s.native == "" || s.aria == "" || len(s.accept) == 0 {
+			t.Fatalf("语言 %q 的页面壳字段不全：%+v", code, *s)
+		}
+		// 非中文语言的 title / aria / 本语言字样都不允许带中文。
+		if code != "zh" && cjkRE.MatchString(s.title+s.aria+s.native) {
+			t.Fatalf("语言 %q 的页面壳文字仍含 CJK：title=%q aria=%q native=%q",
+				code, s.title, s.aria, s.native)
+		}
 	}
 }
 
@@ -128,6 +159,18 @@ func TestRenderIndexShellByLang(t *testing.T) {
 	}
 }
 
+// 未注册的语言码按默认语言处理，不让它漏进 cookie 或 window.__LANG__。
+func TestRenderIndexUnknownLangFallsBack(t *testing.T) {
+	raw := readIndexHTML(t)
+	got := string(renderIndex(raw, "fr"))
+	if !strings.Contains(got, `window.__LANG__="zh";`) {
+		t.Fatalf("未知语言应回落到 zh，实际页面壳没有 window.__LANG__=\"zh\"")
+	}
+	if strings.Contains(got, `window.__LANG__="fr";`) {
+		t.Fatal("未知语言码不应写进 window.__LANG__")
+	}
+}
+
 // 找标记不到时原样返回，不改写、不 panic。
 func TestRenderIndexWithoutMarkersReturnsRaw(t *testing.T) {
 	raw := []byte("<p>no markers here</p>")
@@ -178,7 +221,7 @@ func TestHandleIndexPageSetsCookieFromQuery(t *testing.T) {
 
 // lang-switch 注入成 <body> 的第一个子元素，而主题把 body 定义成两列网格
 // （.rail + .main）。控件本身没有脱离网格流的声明时会占掉第一列，整页右移一格：
-// 侧栏还在原位、主内容被挤出去、控件自己变成左上角一行裸文字。
+// 侧栏还在原位、主内容被挤出视口、控件自己变成左上角一行裸文字。
 // 这条断言锁住「主题里有 .lang-switch 且它 position:fixed」，改注入点或删样式先红。
 func TestLangSwitchDoesNotTakeGridColumn(t *testing.T) {
 	raw, err := fs.ReadFile(WebFS(), "app/theme-aerial.css")

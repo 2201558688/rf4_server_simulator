@@ -26,6 +26,7 @@ func TestLangFromRequestPrecedence(t *testing.T) {
 		{"cookie 与 Accept-Language 同时存在时 cookie 优先", "/", "zh", "en-US,en;q=0.9", "zh", false},
 		{"Accept-Language 取 en", "/", "", "en-US,en;q=0.9,zh-CN;q=0.8", "en", false},
 		{"Accept-Language 取 zh", "/", "", "zh-CN,zh;q=0.9,en;q=0.8", "zh", false},
+		{"Accept-Language 跳过不认识的再取 en", "/", "", "uk-UA,en;q=0.6", "en", false},
 		{"无法识别时默认 zh", "/", "", "fr-FR,de;q=0.8", "zh", false},
 		{"什么都没带默认 zh", "/", "", "", "zh", false},
 		{"带空段的 Accept-Language", "/", "", ",,en-GB;q=0.5", "en", false},
@@ -56,6 +57,27 @@ func TestCookieMaxAge(t *testing.T) {
 
 var cjkRE = regexp.MustCompile(`[\x{3000}-\x{303f}\x{3400}-\x{4dbf}\x{4e00}-\x{9fff}\x{f900}-\x{faff}\x{ff00}-\x{ffef}]`)
 
+// 语言表是加语言的唯一真源：每门语言的页面壳字段必须齐全且自洽。
+func TestLangTableComplete(t *testing.T) {
+	want := []string{"zh", "en"}
+	if len(langs) != len(want) {
+		t.Fatalf("语言表有 %d 门，期望 %d：%+v", len(langs), len(want), langs)
+	}
+	for i, code := range want {
+		s := langByCode(code)
+		if s == nil {
+			t.Fatalf("语言表缺少 %q", code)
+		}
+		if s.code != code || s.htmlLang == "" || s.title == "" || s.native == "" || s.aria == "" || len(s.accept) == 0 {
+			t.Fatalf("语言 %q 的页面壳字段不全：%+v", code, *s)
+		}
+		if i > 0 && cjkRE.MatchString(s.title+s.aria+s.native) {
+			t.Fatalf("语言 %q 的页面壳文字仍含 CJK：title=%q aria=%q native=%q",
+				code, s.title, s.aria, s.native)
+		}
+	}
+}
+
 // 切换控件：en 页 aria-label 与可见文字都不含 CJK；zh 页与抽取前逐字一致。
 func TestLangSwitchHTML(t *testing.T) {
 	en := LangSwitchHTML("en")
@@ -72,7 +94,7 @@ func TestLangSwitchHTML(t *testing.T) {
 		`<a href="?lang=zh" hreflang="zh" aria-current="true">中文</a>` +
 		`<a href="?lang=en" hreflang="en">EN</a></nav>`
 	if zh != wantZh {
-		t.Fatalf("zh 切换控件与抽取前不一致：\n got %s\nwant %s", zh, wantZh)
+		t.Fatalf("zh 切换控件与预期不一致：\n got %s\nwant %s", zh, wantZh)
 	}
 }
 
@@ -82,7 +104,7 @@ func TestIsLang(t *testing.T) {
 			t.Fatalf("IsLang(%q) 应为 true", v)
 		}
 	}
-	for _, v := range []string{"", "ZH", "en-US", "fr"} {
+	for _, v := range []string{"", "ZH", "en-US", "fr", "de"} {
 		if IsLang(v) {
 			t.Fatalf("IsLang(%q) 应为 false", v)
 		}
@@ -156,7 +178,18 @@ func TestRenderPanelChineseUnchanged(t *testing.T) {
 			`<a href="?lang=en" hreflang="en">EN</a></nav>`, 1)
 	got := string(RenderPanel([]byte(panelFixture), "zh"))
 	if got != want {
-		t.Fatalf("zh 页面壳与修复前不一致：\n got %q\nwant %q", got, want)
+		t.Fatalf("zh 页面壳与预期不一致：\n got %q\nwant %q", got, want)
+	}
+}
+
+// 未注册语言码按默认语言渲染，不把非法值写进 window.RF4_LANG。
+func TestRenderPanelUnknownLangFallsBack(t *testing.T) {
+	got := string(RenderPanel([]byte(panelFixture), "fr"))
+	if !strings.Contains(got, `window.RF4_LANG="zh";`) {
+		t.Fatalf("未知语言应回落到 zh：%s", got)
+	}
+	if strings.Contains(got, `window.RF4_LANG="fr";`) {
+		t.Fatal("未知语言码不应写进 window.RF4_LANG")
 	}
 }
 
