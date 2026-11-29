@@ -1,13 +1,15 @@
-// 管理后台 i18n 的数据层回归（不依赖浏览器）：
+// 管理后台 i18n 的数据层与真实 DOM 回归：
 //   1) en / ru 下公告条（.notice-bar）的可见文本零 CJK，拆出来的两个节点都能整段命中译文；
 //   2) 模板正则必须以 $ 结尾，绝不把「后面还有内容」的服务器原文截断替换；
 //   3) 三语言字典键集相等，ru 零 CJK、零空值；
 //   4) i18n.js 的 LANGS 与 Go 侧 langSpecs 同源（加语言漏改一处会红）。
+//   5) ru 总览真实 DOM 无残留中文，zh/en/ru 下“刷新本页”都可点击。
 // 载入的是仓库里真实的 locales.data.js、i18n.js 与 main.js 里的公告密文，不复刻翻译逻辑。
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { chromium } = require('playwright');
 
 const webRoot = path.join(__dirname, 'web');
 const read = (p) => fs.readFileSync(path.join(webRoot, p), 'utf8');
@@ -145,4 +147,102 @@ test('模板各语言列数对齐且都非空', () => {
     });
   }
   assert.deepEqual(bad, [], bad.slice(0, 5).join(' | '));
+});
+
+// 以下两项按 Go renderIndex 的同一口径拼页面壳，跑真实 ES 模块与字典资源。
+const SHELL = {
+  zh: { htmlLang: 'zh-CN', title: 'RF4 管理后台', aria: '语言 / Language', native: '中文' },
+  en: { htmlLang: 'en', title: 'RF4 Admin Console', aria: 'Language', native: 'EN' },
+  ru: { htmlLang: 'ru', title: 'RF4 · Панель управления', aria: 'Язык', native: 'RU' },
+};
+
+function langSwitch(lang) {
+  const links = ['zh', 'en', 'ru'].map((code) => {
+    const label = code === lang ? SHELL[lang].native : code.toUpperCase();
+    const current = code === lang ? ' aria-current="true"' : '';
+    return `<a href="?lang=${code}" hreflang="${code}"${current}>${label}</a>`;
+  }).join('');
+  return `<nav id="lang-switch" class="lang-switch" aria-label="${SHELL[lang].aria}">${links}</nav>`;
+}
+
+function shellFor(lang) {
+  const spec = SHELL[lang];
+  return read('index.html')
+    .replace('<html lang="zh-CN">', `<html lang="${spec.htmlLang}">`)
+    .replace('<title>RF4 管理后台</title>', `<title>${spec.title}</title>`)
+    .replace('<script type="module" src="app/main.js"></script>',
+      `<script>window.__LANG__="${lang}";</script>\n<script type="module" src="app/main.js"></script>`)
+    .replace('<body>', `<body>\n${langSwitch(lang)}`);
+}
+
+async function openDashboard(browser, lang) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.route('**/*', (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/') {
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: shellFor(lang) });
+    }
+    if (url.pathname.startsWith('/app/')) {
+      const file = path.join(webRoot, url.pathname.replace(/^\//, ''));
+      const type = file.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8';
+      return route.fulfill({ contentType: type, body: fs.readFileSync(file) });
+    }
+    const data = {
+      '/api/status': { admin_ready: true, procs: [] },
+      '/api/dashboard': { sessions: 0, players: 0, items: 0, audits: 0 },
+      '/api/tunables': {},
+    };
+    return route.fulfill({ contentType: 'application/json', body: JSON.stringify(data[url.pathname] ?? {}) });
+  });
+  await page.goto(`http://i18n-${lang}.test/#dashboard`);
+  await page.locator('h1').first().waitFor();
+  return { context, page, errors };
+}
+
+test('ru 总览真实 DOM 可见文本零 CJK', async () => {
+  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
+  try {
+    const { context, page, errors } = await openDashboard(browser, 'ru');
+    await page.evaluate(() => document.fonts.ready);
+    const bad = await page.evaluate(() => {
+      const cjk = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+      const visible = (el) => {
+        if (!el || !el.getClientRects || !el.getClientRects().length) return false;
+        const s = getComputedStyle(el);
+        return s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0;
+      };
+      const found = [];
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (!node.nodeValue || !node.nodeValue.trim()) continue;
+        const parent = node.parentElement;
+        if (!parent || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(parent.tagName)) continue;
+        if (visible(parent) && cjk.test(node.nodeValue)) found.push(node.nodeValue.trim());
+      }
+      return found;
+    });
+    assert.deepEqual(bad, [], `ru 总览仍含中文：${bad.slice(0, 5).join(' | ')}`);
+    assert.deepEqual(errors, []);
+    await context.close();
+  } finally {
+    await browser.close();
+  }
+});
+
+test('zh / en / ru 总览的刷新按钮都能真实点击', async () => {
+  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
+  try {
+    for (const lang of ['zh', 'en', 'ru']) {
+      const { context, page, errors } = await openDashboard(browser, lang);
+      await page.locator('#reload').click({ timeout: 3000 });
+      assert.deepEqual(errors, [], `${lang} 点击刷新时出现页面错误`);
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+  }
 });

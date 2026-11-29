@@ -44,7 +44,7 @@ Status: done
   - ru 页面壳 `<html lang="ru">`、`<title>`、`window.__LANG__="ru"`、切换控件零 CJK；
   - 既有的 zh/en 断言逐条保留（回归：改语言表不能让旧行为松动）；
   - 语言表与前端 `LANGS` 的一致性：Go 侧导出码集合，Node 侧读 `i18n.js` 比对。
-- **前端数据层**（`internal/admin/i18n_langs_test.cjs`，`node --test`）：
+- **前端数据层**（`internal/admin/i18n_ui_test.cjs`，`node --test`）：
   - zh/en/ru 键集三者相等；
   - ru 字典零 CJK、零空值；
   - `tr()` 在 ru 下能把既有中文整句翻成俄文，缺 ru 的 key 回落 en；
