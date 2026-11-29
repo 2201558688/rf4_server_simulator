@@ -2,8 +2,8 @@
   "schema": 1,
   "stable": {
     "version": "v0.1.12",
-    "build_ts": "20261129150110",
-    "released_at": "2026-11-29T15:01:45Z",
+    "build_ts": "20261129150249",
+    "released_at": "2026-11-29T15:03:31Z",
     "notes_url": "https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/tag/v0.1.12",
     "download_url": "https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest",
     "download_mirror_url": "https://gh-proxy.com/https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/download/v0.1.12/rf4_server_simulator-v0.1.12-windows-amd64.zip"
