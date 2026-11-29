@@ -17,8 +17,18 @@ export const LANG = LANGS.includes(window.__LANG__) ? window.__LANG__ : DEFAULT_
 // 每种语言一份 key → 值。zh 是原文（值为中文），其余是译文。
 const BY_LANG = { zh: ZH, en: EN, ru: RU, ja: JA };
 
-// 当前语言的回退链：自己 → 更靠前的语言（含 zh 原文）。
-const CHAIN = LANGS.slice(0, LANGS.indexOf(LANG) + 1).reverse();
+// 各语言的回退链：自己 → 兜底语言 → zh 原文。
+//
+// 为什么不按 LANGS 顺序反推：那样 ja 会借到 ru（ja→ru→en→zh），
+// 但日文用户读不懂西里尔字母，借俄文等于把「没翻译」换成「看不懂的另一种外语」。
+// 回退链是「用户能看懂」的排序，不是语言在切换控件里的展示顺序，所以显式列出。
+const FALLBACK = {
+  zh: ['zh'],
+  en: ['en', 'zh'],
+  ru: ['ru', 'en', 'zh'],
+  ja: ['ja', 'en', 'zh'],
+};
+const CHAIN = FALLBACK[LANG] || [LANG, 'zh'];
 
 // 取某个 key 在当前语言下的值；沿回退链找不到返回 undefined。
 function pick(key) {
@@ -73,6 +83,16 @@ const PUNCT = { '。': '.', '、': ', ', '，': ', ', '：': ': ', '；': '; ', 
 
 const CJK_RE = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/;
 
+// 简体字形抽样集：用来区分「日文里的合法汉字」与「没翻译的简体原文」。
+// 不是完整简繁映射，只收本仓库 UI 里真实会出现的字，宁漏不误伤——
+// 误伤会把正确的日文判成残留，那比漏检更糟（见 SIMPLIFIED 的两处用法）。
+export const SIMPLIFIED_RE = /[页设开这个们时后发经过说对问题还门车头长见觉边变单显线网关选编读据库储认证权录审签图鱼捞挂罗软键盘务员应态试验检传缓冲节纪录输]/;
+
+// 「翻译后仍算残留」的判据按语言取：
+// en/ru 用拉丁/西里尔字母，出现任何 CJK 都是残留；
+// ja 本身写汉字，只能判简体字形。
+export const RESIDUE_RE = LANG === 'ja' ? SIMPLIFIED_RE : CJK_RE;
+
 // 是否处于「需要翻译」的语言（非 zh）。
 const NEEDS_TR = LANG !== 'zh';
 
@@ -114,9 +134,13 @@ export function tr(text) {
   // 先按整句找（字典里的复合文案、整句模板都在这层），命中就结束；
   // 整句不认识再按 " · " 分段各翻一次拼回去。
   const whole = trPart(s, 0);
-  // 整句命中了模板，但如果模板的贪婪捕获把 " · " 后面的段一起吞进去、结果里还留着中文，
+  // 整句命中了模板，但如果模板的贪婪捕获把 " · " 后面的段一起吞进去、结果里还留着未译文字，
   // 就退回分段翻译（典型：「范围 0 – 0.01 %/秒 · 默认 0.0004 %/秒」）。
-  if (whole !== null && !(CJK_RE.test(whole) && whole.includes(' · '))) return whole;
+  //
+  // 这里的判据必须用 RESIDUE_RE 而不是 CJK_RE：日文译文本来就含汉字，
+  // 用 CJK_RE 会把「已经翻好的日文整句」当成残留，拆回去逐段翻，反而漏出中文原文
+  // （admin.shell.server_3 就是这样被打回「本地管理后台 · 数据来自…」的）。
+  if (whole !== null && !(RESIDUE_RE.test(whole) && whole.includes(' · '))) return whole;
   if (trimmed.includes(' · ')) {
     const [lead, tail] = leadTail(s);
     return lead + trimmed.split(' · ').map((p) => trPart(p, 0) ?? p).join(' · ') + tail;

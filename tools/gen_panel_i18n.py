@@ -46,10 +46,16 @@ LANG_TABLES = {
     "ja": (JA_BY_ZH, JA_RULES),
 }
 
-# 回退顺序：前面的缺值往后借，最后一档是 zh 原文（不在这张表里）。
-# ja 排在 ru 之后：日文页缺译先借俄文没有意义（拉丁/西里尔都读不懂），
-# 所以 ja 缺值先借 en（英文是国际通用兜底），再借 zh 原文。
-LANG_CHAIN = ["ja", "ru", "en", "zh"]
+# 回退链：每门语言一条，前面缺值往后借，最后一档是 zh 原文。
+#
+# 为什么不是一条线性 CHAIN：早期的 ["ja","ru","en","zh"] 让 ja 缺译时借到俄文，
+# 但日文用户读不懂西里尔字母——那是把「没翻译」换成「看不懂的另一种外语」。
+# 回退是「用户能看懂」的排序，不是切换控件里的展示顺序，所以按语言分别列。
+LANG_CHAIN = {
+    "en": ["en", "zh"],
+    "ru": ["ru", "en", "zh"],
+    "ja": ["ja", "en", "zh"],
+}
 
 CJK_CLASS = "\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef"
 CJK_RUN = re.compile(r"[%s]+" % "".join(
@@ -66,18 +72,20 @@ ENGINE = r"""<script>window.RF4_LANG="zh";</script>
 // 生成物：不要手改。源文件 tools/panel_en.py + tools/panel_ru.py，生成命令 tools/gen_panel_i18n.py。
 // 口径：只翻「用户看得到的字」（文本节点 + title/placeholder/aria-label/alt）；
 // 日志正文、玩家数据不在字典里，因而保留中文。zh 页不做任何替换。
-// 回退链：ru → en → zh 原文。缺译不会露 key，也不会空白。
+// 回退链：每门语言一条（en→zh、ru→en→zh、ja→en→zh）。缺译不会露 key，也不会空白。
 (function () {
+  // CHAIN 是 lang → [自己, 兜底…, "zh"] 的表，不是线性顺序：
+  // ja 缺译借 en 而不是 ru——日文用户读不懂西里尔字母。
   var CHAIN = __CHAIN__;
   var MAPS = __MAPS__;
   var RULES = __RULES__;
-  var lang = CHAIN.indexOf(window.RF4_LANG) >= 0 ? window.RF4_LANG : "zh";
+  var lang = Object.prototype.hasOwnProperty.call(CHAIN, window.RF4_LANG) ? window.RF4_LANG : "zh";
   if (lang === "zh") {
     window.__rf4Tr = function (s) { return s; };
     return;
   }
-  // 当前语言往后的回退链（含 zh 原文的最后兜底）。
-  var use = CHAIN.slice(CHAIN.indexOf(lang));
+  // 当前语言的回退链（已含 zh 原文的最后兜底）。
+  var use = CHAIN[lang];
   function pick(s) {
     for (var i = 0; i < use.length; i++) {
       var d = MAPS[use[i]];

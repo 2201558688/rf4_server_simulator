@@ -30,14 +30,17 @@ README 增加日文版，四份 README 互相链接。
 - **语言表驱动**：`internal/admin/lang_page.go` 的 `langSpecs` 与 `internal/panelui/panelui.go` 的 `langs`
   各加一行 `ja`（code / htmlLang / title / native / aria / accept）。
   判定、协商、切换控件、页面壳四处同时生效，不写 `if lang == "ja"`。
-- **前端回退链**：`internal/admin/web/app/i18n.js` 的 `LANGS = ['zh','en','ru','ja']` 即回退顺序，
+- **前端回退链**：`LANGS` 只是切换控件的展示顺序，**回退用显式的 `FALLBACK` 表**：
+  `en→zh`、`ru→en→zh`、`ja→en→zh`。早期版本按 `LANGS` 反推成 `ja→ru→en→zh`，
+  日文缺译会先借俄文——日文用户读不懂西里尔字母，等于把「没翻译」换成「看不懂的另一种外语」。
   `BY_LANG` 增加 `ja: JA`；`locales.data.js` 由 `tools/gen_admin_i18n.py` 生成，
   其 `LANGS = ["en","ru","ja"]` 与 `TEMPLATES` 四列（zh 正则 / en / ru / ja）。
 - **字典**：新增 `internal/admin/web/app/locales/ja.json`，键集与 zh 完全相同（1613 键）；
   生成器校验键集相等，不等就退出码 1。
 - **控制面板**：新增 `tools/panel_ja.py`（`JA_BY_ZH` 与 `panel_en.EN_BY_ZH` 同键集、
   `JA_RULES` 与 `panel_en.RULES` 逐条同正则同顺序）；`tools/gen_panel_i18n.py` 增加
-  `LANG_TABLES["ja"]`，`LANG_CHAIN = ["ja","ru","en","zh"]`（ja 缺译先借 en，俄文对日文无兜底价值）。
+  `LANG_TABLES["ja"]`，回退表 `LANG_CHAIN` 由线性数组改为按语言分列
+  （`{"en":["en","zh"],"ru":["ru","en","zh"],"ja":["ja","en","zh"]}`），与前端 `FALLBACK` 同口径。
 - **测试判据换轴**：日文写汉字，原有「非 zh 页零 CJK」在 ja 上会误伤合法译文。
   新增 `simplifiedRE` / `SIMPLIFIED` 抽样集（只收本仓库 UI 真实出现的简体字），
   ja 页判据改为「零简体字形」；zh/en/ru 的既有判据逐条保留。

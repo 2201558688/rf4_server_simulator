@@ -649,9 +649,11 @@ body.in-admin #backHome{display:inline-flex}
 // 生成物：不要手改。源文件 tools/panel_en.py + tools/panel_ru.py，生成命令 tools/gen_panel_i18n.py。
 // 口径：只翻「用户看得到的字」（文本节点 + title/placeholder/aria-label/alt）；
 // 日志正文、玩家数据不在字典里，因而保留中文。zh 页不做任何替换。
-// 回退链：ru → en → zh 原文。缺译不会露 key，也不会空白。
+// 回退链：每门语言一条（en→zh、ru→en→zh、ja→en→zh）。缺译不会露 key，也不会空白。
 (function () {
-  var CHAIN = ["ja", "ru", "en", "zh"];
+  // CHAIN 是 lang → [自己, 兜底…, "zh"] 的表，不是线性顺序：
+  // ja 缺译借 en 而不是 ru——日文用户读不懂西里尔字母。
+  var CHAIN = {"en": ["en", "zh"], "ru": ["ru", "en", "zh"], "ja": ["ja", "en", "zh"]};
   var MAPS = {
   "en": {
     "/admin/ · 本页": "/admin/ · this page",
@@ -1019,7 +1021,7 @@ body.in-admin #backHome{display:inline-flex}
     "本地服务器": "ローカルサーバー",
     "本地服务器在运行": "ローカルサーバーが実行中",
     "本地构建": "ローカルビルド",
-    "本项目免费开源，作者未收取任何费用，谨防被骗，四个QQ交流群：379233540、225460820、1128152596、1134665746": "本プロジェクトは無料のオープンソースです。作者は一切の費用をいただいていません。詐欺にご注意ください。QQ 交流グループ 4 つ: 379233540、225460820、1128152596、1134665746",
+    "本项目免费开源，作者未收取任何费用，谨防被骗，五个QQ交流群：379233540、225460820、1128152596、1134665746、1135201674": "本プロジェクトは無料のオープンソースです。作者は一切の費用をいただいていません。詐欺にご注意ください。QQ 交流グループ 5 つ: 379233540、225460820、1128152596、1134665746、1135201674",
     "构建": "ビルド",
     "构建：": "ビルド：",
     "查看日志": "ログを表示",
@@ -1414,13 +1416,13 @@ body.in-admin #backHome{display:inline-flex}
     ["^更新服务已连接。 检查于 (.+)$", {"en": "Update server connected. Checked {0}", "ja": "更新サーバーに接続しました。確認日時: {0}", "ru": "Сервер обновлений подключён. Проверено: {0}"}],
     ["^有新的(.+?)可以下载；当前版本也可以继续使用。 检查于 (.+)$", {"en": "A new {0} is available; you can keep using the current version. Checked {1}", "ja": "新しい{0}をダウンロードできます。現在のバージョンも引き続き利用できます。確認日時: {1}", "ru": "Доступен новый {0}; текущую версию можно использовать дальше. Проверено: {1}"}]
   ];
-  var lang = CHAIN.indexOf(window.RF4_LANG) >= 0 ? window.RF4_LANG : "zh";
+  var lang = Object.prototype.hasOwnProperty.call(CHAIN, window.RF4_LANG) ? window.RF4_LANG : "zh";
   if (lang === "zh") {
     window.__rf4Tr = function (s) { return s; };
     return;
   }
-  // 当前语言往后的回退链（含 zh 原文的最后兜底）。
-  var use = CHAIN.slice(CHAIN.indexOf(lang));
+  // 当前语言的回退链（已含 zh 原文的最后兜底）。
+  var use = CHAIN[lang];
   function pick(s) {
     for (var i = 0; i < use.length; i++) {
       var d = MAPS[use[i]];

@@ -61,12 +61,21 @@ test('en / ru 公告条可见文本零 CJK，拆出的两个节点都命中译�
 
   for (const lang of ['en', 'ru', 'ja']) {
     const tr = loadTr(dict, lang).tr;
+    // ja 本身写汉字，判据必须是「简体字形残留」而不是「零 CJK」，
+    // 否则合法日文会被判红（本用例曾因此失败：本プロジェクトは... 被当成中文）。
+    const residue = lang === 'ja' ? SIMPLIFIED : CJK;
     const [headT, tailT] = [tr(head), tr(tail)];
-    assert.equal(CJK.test(headT), false, `${lang} 公告前半段仍是中文：${headT}`);
-    assert.equal(CJK.test(tailT), false, `${lang} 公告后半段仍是中文：${tailT}`);
-    assert.equal(CJK.test(headT + tailT), false, `${lang} 公告条可见文本仍是中文：${headT}${tailT}`);
+    assert.equal(residue.test(headT), false, `${lang} 公告前半段仍是中文：${headT}`);
+    assert.equal(residue.test(tailT), false, `${lang} 公告后半段仍是中文：${tailT}`);
+    assert.equal(residue.test(headT + tailT), false, `${lang} 公告条可见文本仍是中文：${headT}${tailT}`);
     assert.notEqual(headT, head, `${lang} 公告前半段没有命中译文`);
-    assert.notEqual(tailT, tail, `${lang} 公告后半段没有命中译文`);
+    // 后半段是纯 QQ 号串（没有可翻译的字），译文与原文本来就相同：
+    // 「必须变」这条断言只对含文字的部分成立，对纯号码串会把正确结果判红。
+    if (residue.test(tail) || /[^\d\s、,，]/.test(tail)) {
+      assert.notEqual(tailT, tail, `${lang} 公告后半段没有命中译文`);
+    } else {
+      assert.equal(tailT, tail, `${lang} 纯号码串不应被改写：${tailT}`);
+    }
     const all = { en: dict.EN, ru: dict.RU, ja: dict.JA }[lang];
     const polluted = lang === 'ja' ? SIMPLIFIED : CJK;
     assert.ok(all[wholeKey] && !polluted.test(all[wholeKey]), `公告整句缺 ${lang} 译文：${wholeKey}`);
@@ -222,41 +231,58 @@ async function openDashboard(browser, lang) {
   return { context, page, errors };
 }
 
-test('ru 总览真实 DOM 可见文本零 CJK', async () => {
-  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
-  try {
-    const { context, page, errors } = await openDashboard(browser, 'ru');
-    await page.evaluate(() => document.fonts.ready);
-    const bad = await page.evaluate(() => {
-      const cjk = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+// 真实 DOM 扫描：ru 判「零 CJK」，ja 判「零简体字形」（日文本身写汉字）。
+// 两条用例共用同一扫描函数，避免只验一种语言就宣布「国际化了」。
+async function scanResidue(browser, lang, patternSource, label) {
+  const { context, page, errors } = await openDashboard(browser, lang);
+  await page.evaluate(() => document.fonts.ready);
+  const bad = await page.evaluate((src) => {
+    const re = new RegExp(src);
       const visible = (el) => {
         if (!el || !el.getClientRects || !el.getClientRects().length) return false;
         const s = getComputedStyle(el);
         return s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0;
       };
-      const found = [];
-      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-      while (walker.nextNode()) {
-        const node = walker.currentNode;
-        if (!node.nodeValue || !node.nodeValue.trim()) continue;
-        const parent = node.parentElement;
-        if (!parent || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(parent.tagName)) continue;
-        if (visible(parent) && cjk.test(node.nodeValue)) found.push(node.nodeValue.trim());
-      }
-      return found;
-    });
-    assert.deepEqual(bad, [], `ru 总览仍含中文：${bad.slice(0, 5).join(' | ')}`);
-    assert.deepEqual(errors, []);
-    await context.close();
+    const found = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!node.nodeValue || !node.nodeValue.trim()) continue;
+      const parent = node.parentElement;
+      if (!parent || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(parent.tagName)) continue;
+      if (visible(parent) && re.test(node.nodeValue)) found.push(node.nodeValue.trim());
+    }
+    return found;
+  }, patternSource);
+  assert.deepEqual(bad, [], `${label} 总览仍有未译残留：${bad.slice(0, 5).join(' | ')}`);
+  assert.deepEqual(errors, [], `${label} 页面出现 JS 错误`);
+  await context.close();
+}
+
+test('ru 总览真实 DOM 可见文本零 CJK', async () => {
+  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
+  try {
+    await scanResidue(browser, 'ru', '[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]', 'ru');
   } finally {
     await browser.close();
   }
 });
 
-test('zh / en / ru 总览的刷新按钮都能真实点击', async () => {
+// 审查 P2-2 的回归：ja 页曾把「ローカル管理画面 · データは…」这种已译整句
+// 误判成中文残留、拆回去露出中文原文。这条用例锁住真实 DOM 里不再出现简体字。
+test('ja 总览真实 DOM 可见文本零简体字形', async () => {
   const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
   try {
-    for (const lang of ['zh', 'en', 'ru']) {
+    await scanResidue(browser, 'ja', '[页设开这个们时后发经过说对问题还门车头长见觉边变单显线网关选编读据库储认证权录审签图鱼捞挂罗软键盘务员应态试验检传缓冲节纪录输]', 'ja');
+  } finally {
+    await browser.close();
+  }
+});
+
+test('zh / en / ru / ja 总览的刷新按钮都能真实点击', async () => {
+  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
+  try {
+    for (const lang of ['zh', 'en', 'ru', 'ja']) {
       const { context, page, errors } = await openDashboard(browser, lang);
       await page.locator('#reload').click({ timeout: 3000 });
       assert.deepEqual(errors, [], `${lang} 点击刷新时出现页面错误`);
