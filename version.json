@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "stable": {
-    "version": "v0.1.11",
-    "build_ts": "20261124030407",
-    "released_at": "2026-11-24T03:04:38Z",
-    "notes_url": "https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/tag/v0.1.11",
+    "version": "v0.1.12",
+    "build_ts": "20261129150110",
+    "released_at": "2026-11-29T15:01:45Z",
+    "notes_url": "https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/tag/v0.1.12",
     "download_url": "https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest",
-    "download_mirror_url": "https://gh-proxy.com/https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/download/v0.1.11/rf4_server_simulator-v0.1.11-windows-amd64.zip"
+    "download_mirror_url": "https://gh-proxy.com/https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/download/v0.1.12/rf4_server_simulator-v0.1.12-windows-amd64.zip"
   },
   "preview": {
     "version": "preview-20261129T143821Z-dc253a1",
