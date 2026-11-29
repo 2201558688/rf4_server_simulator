@@ -86,7 +86,8 @@ func langFromRequest(r *http.Request) (string, bool) {
 }
 
 // 切换控件：当前语言显示本语言字样，其余显示语言代码。
-// 非 zh 页不出现中文（含 aria-label），保证「en/ru 页文本节点零 CJK」这条口径成立。
+// 非 zh 页不出现中文（含 aria-label）：en/ru 页要求零 CJK，ja 页要求零简体字形
+// （日文本身写汉字，用零 CJK 判 ja 会误伤合法译文）。
 func langSwitchHTML(lang string) string {
 	cur := langByCode(lang)
 	if cur == nil {
