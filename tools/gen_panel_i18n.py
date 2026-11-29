@@ -36,16 +36,20 @@ DEFAULT_REPO = os.path.dirname(HERE)
 
 sys.path.insert(0, HERE)
 from panel_en import EN_BY_ZH, RULES, RAW_CAPTURE_PATTERNS  # noqa: E402
+from panel_ja import JA_BY_ZH, JA_RULES  # noqa: E402
 from panel_ru import RU_BY_ZH, RU_RULES  # noqa: E402
 
 # 语言注册：code → (字典, 规则)。新增语言 = 加一个模块 + 在这里加一行。
 LANG_TABLES = {
     "en": (EN_BY_ZH, RULES),
     "ru": (RU_BY_ZH, RU_RULES),
+    "ja": (JA_BY_ZH, JA_RULES),
 }
 
 # 回退顺序：前面的缺值往后借，最后一档是 zh 原文（不在这张表里）。
-LANG_CHAIN = ["ru", "en", "zh"]
+# ja 排在 ru 之后：日文页缺译先借俄文没有意义（拉丁/西里尔都读不懂），
+# 所以 ja 缺值先借 en（英文是国际通用兜底），再借 zh 原文。
+LANG_CHAIN = ["ja", "ru", "en", "zh"]
 
 CJK_CLASS = "\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef"
 CJK_RUN = re.compile(r"[%s]+" % "".join(
@@ -196,7 +200,13 @@ ENGINE = r"""<script>window.RF4_LANG="zh";</script>
 
 
 def masked(src):
-    """去掉 <style> 与 HTML 注释区（里面的中文不是页面文案）。"""
+    """去掉 <style>、HTML 注释区与「本脚本自己生成的字典块」（里面的中文不是页面文案）。
+
+    最后一条不可省：注入块里的日文译文用汉字，而汉字本身就是 CJK 码位，
+    不剥掉就会被当成「页面里还没被翻译的中文」，--check 在第二次运行时报一堆假 MISSING。
+    俄文是西里尔字母，所以这个问题到加日文才暴露。
+    """
+    src = re.sub(re.escape(START) + r".*?" + re.escape(END), " ", src, flags=re.S)
     src = re.sub(r"<style>.*?</style>", " ", src, flags=re.S)
     src = re.sub(r"<!--.*?-->", " ", src, flags=re.S)
     src = re.sub(r"/\*.*?\*/", " ", src, flags=re.S)

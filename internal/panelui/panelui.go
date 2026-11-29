@@ -40,6 +40,8 @@ var langs = []langSpec{
 	{code: "en", htmlLang: "en", title: "RF4 Local Server", native: "EN", aria: "Language", accept: []string{"en"}},
 	// 俄文页的 <title> 不能含中文，否则 en/ru 页「零 CJK」的口径在这里破功。
 	{code: "ru", htmlLang: "ru", title: "RF4 · Локальный сервер", native: "RU", aria: "Язык", accept: []string{"ru"}},
+	// 日文页：汉字合法，但简体字不合法（口径见 panelui_test.go 的 jaPageOnly）。
+	{code: "ja", htmlLang: "ja", title: "RF4 ローカルサーバー", native: "日本語", aria: "言語", accept: []string{"ja"}},
 }
 
 func langByCode(code string) *langSpec {

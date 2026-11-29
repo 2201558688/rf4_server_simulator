@@ -32,6 +32,8 @@ var langSpecs = []langSpec{
 	{code: "zh", htmlLang: "zh-CN", title: "RF4 管理后台", native: "中文", aria: "语言 / Language", accept: []string{"zh"}},
 	{code: "en", htmlLang: "en", title: "RF4 Admin Console", native: "EN", aria: "Language", accept: []string{"en"}},
 	{code: "ru", htmlLang: "ru", title: "RF4 · Панель управления", native: "RU", aria: "Язык", accept: []string{"ru"}},
+	// 日文页的 <title> 不能含中文，否则非 zh 页「零简体中文」的口径在这里破功（汉字不是 CJK 违规，简体字才是）。
+	{code: "ja", htmlLang: "ja", title: "RF4 管理コンソール", native: "日本語", aria: "言語", accept: []string{"ja"}},
 }
 
 // langByCode 按 code 取语言；未注册返回 nil。

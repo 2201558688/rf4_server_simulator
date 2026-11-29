@@ -17,7 +17,7 @@ const read = (p) => fs.readFileSync(path.join(webRoot, p), 'utf8');
 // locales.data.js 是 ESM（export const ...），这里去掉 export 关键字后在本地求值。
 function loadDict() {
   const src = read('app/locales.data.js').replace(/^export const /gm, 'const ');
-  return new Function(src + '\n;return { ZH, EN, RU, TEMPLATES };')();
+  return new Function(src + '\n;return { ZH, EN, RU, JA, TEMPLATES };')();
 }
 
 // i18n.js 同理：去掉 import 行与 export 关键字，把字典作为参数注入，求值得到真实的 tr()。
@@ -27,8 +27,9 @@ function loadTr(dict, lang) {
     .replace(/^export /gm, '');
   const doc = { body: {}, createTreeWalker: undefined, title: '' };
   const win = { __LANG__: lang };
-  return new Function('ZH', 'EN', 'RU', 'TEMPLATES', 'window', 'document', src + '\n;return { tr, LANGS, DEFAULT_LANG };')(
-    dict.ZH, dict.EN, dict.RU, dict.TEMPLATES, win, doc,
+  return new Function('ZH', 'EN', 'RU', 'JA', 'TEMPLATES', 'window', 'document',
+    src + '\n;return { tr, LANGS, DEFAULT_LANG };')(
+    dict.ZH, dict.EN, dict.RU, dict.JA, dict.TEMPLATES, win, doc,
   );
 }
 
@@ -58,7 +59,7 @@ test('en / ru 公告条可见文本零 CJK，拆出的两个节点都命中译�
   const wholeKey = Object.keys(dict.ZH).find((k) => dict.ZH[k] === txt);
   assert.ok(wholeKey, '字典里没有公告整句的 zh 原文');
 
-  for (const lang of ['en', 'ru']) {
+  for (const lang of ['en', 'ru', 'ja']) {
     const tr = loadTr(dict, lang).tr;
     const [headT, tailT] = [tr(head), tr(tail)];
     assert.equal(CJK.test(headT), false, `${lang} 公告前半段仍是中文：${headT}`);
@@ -66,12 +67,13 @@ test('en / ru 公告条可见文本零 CJK，拆出的两个节点都命中译�
     assert.equal(CJK.test(headT + tailT), false, `${lang} 公告条可见文本仍是中文：${headT}${tailT}`);
     assert.notEqual(headT, head, `${lang} 公告前半段没有命中译文`);
     assert.notEqual(tailT, tail, `${lang} 公告后半段没有命中译文`);
-    const all = lang === 'en' ? dict.EN : dict.RU;
-    assert.ok(all[wholeKey] && !CJK.test(all[wholeKey]), `公告整句缺 ${lang} 译文：${wholeKey}`);
+    const all = { en: dict.EN, ru: dict.RU, ja: dict.JA }[lang];
+    const polluted = lang === 'ja' ? SIMPLIFIED : CJK;
+    assert.ok(all[wholeKey] && !polluted.test(all[wholeKey]), `公告整句缺 ${lang} 译文：${wholeKey}`);
   }
 
   const n = Object.keys(dict.ZH).length;
-  console.log(`dict: zh=${n} en=${Object.keys(dict.EN).length} ru=${Object.keys(dict.RU).length} templates=${dict.TEMPLATES.length}`);
+  console.log(`dict: zh=${n} en=${Object.keys(dict.EN).length} ru=${Object.keys(dict.RU).length} ja=${Object.keys(dict.JA).length} templates=${dict.TEMPLATES.length}`);
 });
 
 test('模板正则都以 $ 结尾，长中文串不会被截断替换', () => {
@@ -85,11 +87,16 @@ test('模板正则都以 $ 结尾，长中文串不会被截断替换', () => {
   assert.equal(tr(data), data, '长中文串被模板改写了');
 });
 
-test('三语言字典键集相等，ru 零 CJK 零空值', () => {
+// SIMPLIFIED 是「简体字形」抽样集：日文也写汉字，用 CJK 判 ja 会把合法日文判红；
+// 但简体字出现在日文里就是漏翻或抄了 zh 原文。只收本仓库 UI 真实会出现的字，宁漏不误伤。
+const SIMPLIFIED = /[页设开这个们时后发经过说对问题还门车头长见觉边变单显线网关选编读据库储认证权录审签图鱼捞挂罗软键盘务员应态试验检传缓冲节纪录输]/;
+
+test('四语言字典键集相等，ru 零 CJK、ja 零简体、均零空值', () => {
   const dict = loadDict();
   const zhKeys = Object.keys(dict.ZH).sort();
   assert.deepEqual(Object.keys(dict.EN).sort(), zhKeys, 'zh / en 键集不相等');
   assert.deepEqual(Object.keys(dict.RU).sort(), zhKeys, 'zh / ru 键集不相等');
+  assert.deepEqual(Object.keys(dict.JA).sort(), zhKeys, 'zh / ja 键集不相等');
 
   const cjk = [];
   const empty = [];
@@ -100,6 +107,16 @@ test('三语言字典键集相等，ru 零 CJK 零空值', () => {
   }
   assert.deepEqual(cjk, [], `ru 译文仍含 CJK：${cjk.slice(0, 5).join(' | ')}`);
   assert.deepEqual(empty, [], `ru 译文为空：${empty.slice(0, 5).join(' | ')}`);
+
+  const simp = [];
+  const jaEmpty = [];
+  for (const [k, v] of Object.entries(dict.JA)) {
+    if (typeof v !== 'string') { jaEmpty.push(k); continue; }
+    if (SIMPLIFIED.test(v)) simp.push(`${k} → ${v}`);
+    if (!v.trim() && dict.ZH[k].trim()) jaEmpty.push(k);
+  }
+  assert.deepEqual(simp, [], `ja 译文仍含简体字形：${simp.slice(0, 5).join(' | ')}`);
+  assert.deepEqual(jaEmpty, [], `ja 译文为空：${jaEmpty.slice(0, 5).join(' | ')}`);
 });
 
 test('ru 页面能把既有中文整句翻成俄文，缺 ru 的条目回退 en', () => {
@@ -125,6 +142,7 @@ test('i18n.js 的 LANGS 与 Go 侧 langSpecs 同源', () => {
   assert.deepEqual(LANGS, ['zh', ...codes.slice(1)], `前端 LANGS=${LANGS}，Go langSpecs=${codes}`);
   assert.equal(codes[0], 'zh', 'Go 侧第一门语言必须是 zh 原文');
   assert.ok(codes.includes('ru'), 'Go 侧语言表缺 ru');
+  assert.ok(codes.includes('ja'), 'Go 侧语言表缺 ja');
   const def = go.match(/const defaultLang = "([a-z]{2})"/);
   assert.ok(def, 'lang_page.go 里找不到 defaultLang');
   assert.equal(DEFAULT_LANG, def[1], '前端 DEFAULT_LANG 与 Go defaultLang 不一致');
@@ -142,8 +160,9 @@ test('模板各语言列数对齐且都非空', () => {
       continue;
     }
     tpls.forEach((t, i) => {
+      const polluted = tplLangs[i] === 'ja' ? SIMPLIFIED : CJK;
       if (!t) bad.push(`${re} 缺 ${tplLangs[i]} 模板`);
-      else if (CJK.test(t)) bad.push(`${re} 的 ${tplLangs[i]} 模板含 CJK：${t}`);
+      else if (polluted.test(t)) bad.push(`${re} 的 ${tplLangs[i]} 模板含未译文：${t}`);
     });
   }
   assert.deepEqual(bad, [], bad.slice(0, 5).join(' | '));
@@ -154,10 +173,11 @@ const SHELL = {
   zh: { htmlLang: 'zh-CN', title: 'RF4 管理后台', aria: '语言 / Language', native: '中文' },
   en: { htmlLang: 'en', title: 'RF4 Admin Console', aria: 'Language', native: 'EN' },
   ru: { htmlLang: 'ru', title: 'RF4 · Панель управления', aria: 'Язык', native: 'RU' },
+  ja: { htmlLang: 'ja', title: 'RF4 管理コンソール', aria: '言語', native: '日本語' },
 };
 
 function langSwitch(lang) {
-  const links = ['zh', 'en', 'ru'].map((code) => {
+  const links = ['zh', 'en', 'ru', 'ja'].map((code) => {
     const label = code === lang ? SHELL[lang].native : code.toUpperCase();
     const current = code === lang ? ' aria-current="true"' : '';
     return `<a href="?lang=${code}" hreflang="${code}"${current}>${label}</a>`;
