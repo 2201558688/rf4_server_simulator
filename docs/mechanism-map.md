@@ -49,6 +49,7 @@
 | 启动与监管 | `../../cmd/{launcher,gateway,gameserver,seed}/main.go`、`../supervisor/supervisor.go` | 各 `main()` 是唯一装配点；`seed.Ensure` | `../supervisor/supervisor_test.go`、`../seed/seed_test.go` |
 | Shared localization | `../i18n/catalog.go`, `../i18n/entities.go` | `i18n.MessageID`, `Catalog.Lookup` / `Text`, `FishName` / `ItemName` | `../i18n/catalog_test.go`, `../i18n/catalog_resources_test.go`, `../i18n/entities_test.go`, `../i18n/entities_resources_test.go` |
 | Chat localization and gear assistant | `chat_i18n.go`, `chat_ids.go`, `gear_assistant.go`, `locales/chat.*.json` | `(*Server).chatLanguage`, `chatText`, `receiveGearAssistant` | `chat_i18n_test.go`, `gear_assistant_test.go` |
+| 日志与落盘 | `../logging/logging.go`、`../logging/file.go`、`../supervisor/supervisor.go` | 进程日志 `logging.New`（只写 stdout，由父进程收集）；落盘 `logging.OpenFile` + `(*logging.File).WriteLine`（超 8MiB 轮转、留 3 份）；launcher 侧 `(*Supervisor).slogf` / `openLogFile` | `../logging/file_test.go`、`../supervisor/log_persist_test.go` |
 | 游戏内查鱼 | `fish_query.go`、`fish_query_water.go`、`fish_query_regions.go` | `(*Server).QueryFish` | `fish_query_test.go`、`fish_query_water_test.go` |
 | 纸地图标定与贴图名 | `../fishmaps/fishmaps.go` | `fishmaps.Scenes`（gameserver 经 `fishQueryRegionScenes` 别名引用）、`fishmaps.TextureFor` | `../fishmaps/fishmaps_test.go` |
 
