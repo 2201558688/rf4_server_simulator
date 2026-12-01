@@ -191,21 +191,30 @@ test('模板各语言列数对齐且都非空', () => {
 });
 
 // 以下两项按 Go renderIndex 的同一口径拼页面壳，跑真实 ES 模块与字典资源。
+//
+// 控件是「国旗 + 本语言名」的收起按钮 + 展开菜单（生产结构见 lang_page.go）：
+// 页面壳只负责把按钮渲染成当前语言；菜单是各语言的自称，里面有中文是设计。
+// 这里不画国旗 SVG，本文件的用例只关心文字与语言码，用 <i> 占位不影响判据。
 const SHELL = {
-  zh: { htmlLang: 'zh-CN', title: 'RF4 管理后台', aria: '语言 / Language', native: '中文' },
-  en: { htmlLang: 'en', title: 'RF4 Admin Console', aria: 'Language', native: 'EN' },
-  ru: { htmlLang: 'ru', title: 'RF4 · Панель управления', aria: 'Язык', native: 'RU' },
-  ja: { htmlLang: 'ja', title: 'RF4 管理コンソール', aria: '言語', native: '日本語' },
-  fr: { htmlLang: 'fr', title: "RF4 Console d'administration", aria: 'Langue', native: 'FR' },
+  zh: { htmlLang: 'zh-CN', title: 'RF4 管理后台', aria: '语言 / Language', menu: '简体中文' },
+  en: { htmlLang: 'en', title: 'RF4 Admin Console', aria: 'Language', menu: 'English' },
+  ru: { htmlLang: 'ru', title: 'RF4 · Панель управления', aria: 'Язык', menu: 'Русский' },
+  ja: { htmlLang: 'ja', title: 'RF4 管理コンソール', aria: '言語', menu: '日本語' },
+  fr: { htmlLang: 'fr', title: "RF4 Console d'administration", aria: 'Langue', menu: 'Français' },
 };
 
 function langSwitch(lang) {
-  const links = ['zh', 'en', 'ru', 'ja', 'fr'].map((code) => {
-    const label = code === lang ? SHELL[lang].native : code.toUpperCase();
-    const current = code === lang ? ' aria-current="true"' : '';
-    return `<a href="?lang=${code}" hreflang="${code}"${current}>${label}</a>`;
+  const items = ['zh', 'en', 'ru', 'ja', 'fr'].map((code) => {
+    const checked = code === lang ? 'true' : 'false';
+    return `<a class="ls-item" role="menuitemradio" aria-checked="${checked}" data-lang="${code}" href="?lang=${code}" hreflang="${code}">` +
+      `<i class="ls-flag"></i><span class="ls-label">${SHELL[code].menu}</span>` +
+      `<span class="ls-code">${code.toUpperCase()}</span></a>`;
   }).join('');
-  return `<nav id="lang-switch" class="lang-switch" aria-label="${SHELL[lang].aria}">${links}</nav>`;
+  return `<nav id="lang-switch" class="lang-switch" aria-label="${SHELL[lang].aria}">` +
+    `<details class="ls"><summary class="ls-btn">` +
+    `<i class="ls-flag"></i><span class="ls-name">${SHELL[lang].menu}</span>` +
+    `<svg class="ls-caret" viewBox="0 0 10 6" aria-hidden="true"></svg></summary>` +
+    `<div class="ls-menu" role="menu">${items}</div></details></nav>`;
 }
 
 function shellFor(lang) {
@@ -264,6 +273,10 @@ async function scanResidue(browser, lang, patternSource, label) {
       if (!node.nodeValue || !node.nodeValue.trim()) continue;
       const parent = node.parentElement;
       if (!parent || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(parent.tagName)) continue;
+      // 语言切换菜单按「各语言用自己的话写」的规矩列 简体中文 / English / Русский /
+      // 日本語 / Français：它是语言清单而不是本页文案，里面有中文正是设计。
+      // 排除它，否则每种非中文语言都会把自己的菜单判成漏翻。
+      if (parent.closest && parent.closest('#lang-switch .ls-menu')) continue;
       if (visible(parent) && re.test(node.nodeValue)) found.push(node.nodeValue.trim());
     }
     return found;
