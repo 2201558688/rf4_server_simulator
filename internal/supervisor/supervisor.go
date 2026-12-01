@@ -81,6 +81,9 @@ type ProcInfo struct {
 	// 落盘失败原因。两者都进 /api/status，让"日志没写"能被直接看见。
 	LogFile  string `json:"log_file,omitempty"`
 	LogError string `json:"log_error,omitempty"`
+	// RotateError 是最近一次日志轮转改名失败的原因（例如别的程序正开着旧文件）。
+	// 那种情况日志照写不误，只是历史份没让走、文件会涨过上限，得让运维看得见。
+	RotateError string `json:"rotate_error,omitempty"`
 }
 
 type proc struct {
@@ -586,6 +589,12 @@ func (s *Supervisor) Status() []ProcInfo {
 		p.buildMu.Unlock()
 		p.ringMu.Lock()
 		logErr := p.logErr
+		rotateErr := ""
+		if p.logFile != nil {
+			if err := p.logFile.RotateError(); err != nil {
+				rotateErr = err.Error()
+			}
+		}
 		p.ringMu.Unlock()
 		out = append(out, ProcInfo{
 			Name: name, State: p.state, PID: p.pid,
@@ -594,6 +603,7 @@ func (s *Supervisor) Status() []ProcInfo {
 			ExeChanged:   s.exeChanged(p),
 			LogFile:      s.LogFilePath(name),
 			LogError:     logErr,
+			RotateError:  rotateErr,
 		})
 	}
 	return out
