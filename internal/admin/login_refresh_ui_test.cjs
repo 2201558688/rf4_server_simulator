@@ -62,3 +62,42 @@ test('登录后总览页立即显示真实数字、去掉未登录横幅并出�
   assert.equal(dashboards.at(-1),true);
   assert.deepEqual(errors,[]);
 });
+
+// 审计页未登录时只渲染登录提示；页内登录后必须立即重建页面并加载记录，
+// 不能停在「这一页需要登录」等用户手动 F5。
+test('登录后审计页立即加载记录并退出登录提示', async t => {
+  const browser = await chromium.launch({executablePath:process.env.RF4_TEST_BROWSER});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:1280,height:900}, reducedMotion:'reduce'});
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.route('**/*', route => {
+    const req = route.request(), url = new URL(req.url());
+    if (!url.pathname.startsWith('/api/')) {
+      return route.fulfill({path:path.join(__dirname,'web',url.pathname==='/'?'index.html':url.pathname.slice(1))});
+    }
+    const signedIn = req.headers().authorization === 'Bearer renewed';
+    if (url.pathname === '/api/login') return route.fulfill({json:{token:'renewed'}});
+    if (url.pathname === '/api/me') return signedIn ? route.fulfill({json:{username:'fixture'}}) : route.fulfill({status:401,json:{}});
+    if (url.pathname === '/api/audit') {
+      return signedIn
+        ? route.fulfill({json:[{TS:1761300000,Admin:'fixture',Action:'fixture_action',Target:'demo'}]})
+        : route.fulfill({status:401,json:{}});
+    }
+    if (url.pathname === '/api/dashboard') return route.fulfill({json:{pg:'up'}});
+    return route.fulfill({json:{}});
+  });
+
+  await page.goto('http://fixture.test/#audit');
+  await page.getByText('这一页需要登录').waitFor();
+  await page.locator('#view').getByRole('button',{name:'登录管理后台'}).click();
+  const dialog = page.getByRole('dialog',{name:'登录管理后台'});
+  await dialog.getByLabel('密码').fill('fixture');
+  await dialog.getByRole('button',{name:'登录',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+
+  await page.getByText('这一页需要登录').waitFor({state:'detached'});
+  await page.locator('tbody tr').filter({hasText:'fixture_action'}).waitFor();
+  assert.deepEqual(errors,[]);
+});
