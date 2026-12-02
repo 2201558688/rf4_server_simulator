@@ -47,6 +47,8 @@
 | 邮件 / 制作 / 咖啡厅 / 战利品箱 | `mailbox.go`、`craft_ops.go`、`cafe_orders.go`、`loot_box.go` | `registerMailHandlers`、`hCraft`、`hCafeSubmit`、`rollLootBox` | `mailbox_snapshot_test.go`、`craft_limits_test.go`、`cafe_orders_test.go`、`loot_box_test.go` |
 | 管理端 | `../admin/api.go`、`../admin/bait_rules.go`、`../admin/hook_profiles.go` | 路由总装配 `admin.NewServer`；`handleBaitRuleSave`、`handleHookProfileSave`；tunables 读写走 `(*DB).TunableSet` | `../admin/api_test.go`、`../admin/bait_rules_test.go`、`../admin/hook_profiles_test.go` |
 | 启动与监管 | `../../cmd/{launcher,gateway,gameserver,seed}/main.go`、`../supervisor/supervisor.go` | 各 `main()` 是唯一装配点；`seed.Ensure` | `../supervisor/supervisor_test.go`、`../seed/seed_test.go` |
+| Shared localization | `../i18n/catalog.go`, `../i18n/entities.go` | `i18n.MessageID`, `Catalog.Lookup` / `Text`, `FishName` / `ItemName` | `../i18n/catalog_test.go`, `../i18n/catalog_resources_test.go`, `../i18n/entities_test.go`, `../i18n/entities_resources_test.go` |
+| Chat localization and gear assistant | `chat_i18n.go`, `chat_ids.go`, `gear_assistant.go`, `locales/chat.*.json` | `(*Server).chatLanguage`, `chatText`, `receiveGearAssistant` | `chat_i18n_test.go`, `gear_assistant_test.go` |
 | 游戏内查鱼 | `fish_query.go`、`fish_query_water.go`、`fish_query_regions.go` | `(*Server).QueryFish` | `fish_query_test.go`、`fish_query_water_test.go` |
 | 纸地图标定与贴图名 | `../fishmaps/fishmaps.go` | `fishmaps.Scenes`（gameserver 经 `fishQueryRegionScenes` 别名引用）、`fishmaps.TextureFor` | `../fishmaps/fishmaps_test.go` |
 
