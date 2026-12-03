@@ -168,6 +168,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     fetchInspectWeights();
   }
   function markDirty() {
+    S.changeSeq = (S.changeSeq || 0) + 1;
     S.dirty = true;
     if (autoSaveTimer) clearTimeout(autoSaveTimer);
     autoSaveTimer = setTimeout(() => { autoSaveTimer = null; flushAutoSave(); }, AUTO_SAVE_MS);
@@ -183,6 +184,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
   }
   async function flushAutoSave() {
     if (autoSaving) { autoSaveAgain = true; return; }
+    const saveSeq = S.changeSeq || 0;
     const toSave = [], toDelete = [];
     for (const [key, cfg] of S.cfg) {
       if (!cfg.touched) continue;
@@ -206,7 +208,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         S.cfg.delete(key);
       }
       // 热点区恒按手涂格生效，配置写库即生效：落饵详情按新权重重算。
-      S.dirty = false;
+      S.dirty = saveSeq !== (S.changeSeq || 0);
       drawActive(); updateSideStats();
       refreshInspectIfOpen();
     } catch (e) {
@@ -608,12 +610,12 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
       hot = minCold * hotCount;
     }
     if (!(hot > 0) || !(total > hot) || !(minCold > 0)) {
-      return { ok: true, cap: Infinity, eff: b, total, hot, minCold, sampleHot, cold: 1, hotWeight: r2n(sampleHot * b), coldWeight: r2n(minCold) };
+      return { ok: true, set: b, cap: Infinity, eff: b, total, hot, minCold, sampleHot, cold: 1, hotWeight: r2n(sampleHot * b), coldWeight: r2n(minCold) };
     }
     const cap = hotspotCap(total, hot, minCold);
     const eff = Math.max(1, Math.min(b, cap));
     const cold = r2n(Math.max(0, (total - eff * hot) / (total - hot)));
-    return { ok: b <= cap + 1e-9, cap, eff, total, hot, minCold, sampleHot, cold,
+    return { ok: b <= cap + 1e-9, set: b, cap, eff, total, hot, minCold, sampleHot, cold,
       hotWeight: r2n(sampleHot * eff), coldWeight: r2n(minCold * cold) };
   }
   // 同一笔画里可能命中多格，提示节流以免刷屏。
@@ -1419,7 +1421,11 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
           if (cfg.mode === 'area') { drawPaint(); updateSideStats(); }
           drawActive();
         } });
-      const deepInput = h('input', { class: 'input num', value: String(cfg.deep_min_m), onchange: (e) => { cfg.deep_min_m = Math.max(0, Number(e.target.value) || 8); cfg.touched = true; markDirty(); } });
+      const deepInput = h('input', { class: 'input num', value: String(cfg.deep_min_m), onchange: (e) => {
+        cfg.deep_min_m = Math.max(0, Number(e.target.value) || 8);
+        for (const ck of [...cfg.zoneCells]) if (!hotspotCellAllowed(cfg, ck)) cfg.zoneCells.delete(ck);
+        cfg.touched = true; markDirty(); drawActive(); refreshProps();
+      } });
       const colorRow = h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } },
         ...PALETTE.map((c, i) => h('button', {
           type: 'button', title: PALETTE_LABEL[i], 'aria-label': '颜色 ' + PALETTE_LABEL[i],

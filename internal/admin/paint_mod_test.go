@@ -70,6 +70,40 @@ func TestPaintModWiring(t *testing.T) {
 	if resp2.StatusCode != 200 {
 		t.Fatalf("mod paint API: %d", resp2.StatusCode)
 	}
+	authedGet := func(path string) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest("GET", base+path, nil)
+		req.Header.Set("Authorization", "Bearer "+login.Token)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	for _, path := range []string{
+		"/api/fish/water?loc=test",
+		"/api/fish/paint/boost?loc=test&fish_key=carp",
+		"/api/fish/hotspots?loc=test",
+	} {
+		resp := authedGet(path)
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("%s: %d %s", path, resp.StatusCode, body)
+		}
+	}
+	rImport, _ := http.NewRequest("POST", base+"/api/fish/paint/import", strings.NewReader(`{"loc":"test","bundle":{"format":"wrong","version":1}}`))
+	rImport.Header.Set("Content-Type", "application/json")
+	rImport.Header.Set("Authorization", "Bearer "+login.Token)
+	respImport, err := client.Do(rImport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodyImport, _ := io.ReadAll(respImport.Body)
+	_ = respImport.Body.Close()
+	if respImport.StatusCode != 400 || !strings.Contains(string(bodyImport), "format") {
+		t.Fatalf("paint import API: %d %s", respImport.StatusCode, bodyImport)
+	}
 
 	// 新接口要由 mod handler 注册；给空 items 应走业务校验返回 400，而不是路由 404。
 	r3, _ := http.NewRequest("POST", base+"/api/fish/paint/zone-config", strings.NewReader(`{"loc":"test","items":[]}`))

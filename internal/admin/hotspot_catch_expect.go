@@ -182,17 +182,7 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 		rows.Close()
 	}
 	span := int(baitDropClamp(baitDropFloat(tunables["fish_active_zone_span"], 128), 4, 512))
-	waterCount := 0
-	if water, e := s.db.ListFishWaterCells(ctx, loc); e == nil {
-		for _, c := range water {
-			if c.Depth > 0 {
-				waterCount++
-			}
-		}
-	}
-	if waterCount == 0 {
-		waterCount = span * span
-	}
+	water, _ := s.db.ListFishWaterCells(ctx, loc)
 
 	// 逐格独立计算：查询格就是目标格，不再挪到「最近的热点格」。
 	// 该格是否命中某鱼的热点/活动区直接决定底权重与零和因子，点不同格结果不同。
@@ -242,7 +232,7 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 			for _, hc := range p.ZoneCells {
 				hotCells[paint.CellKey(hc[0], hc[1])] = struct{}{}
 			}
-			total, hotSum, minCold := hotspotSums(p, hotCells, waterCount)
+			total, hotSum, minCold := hotspotSums(p, hotCells, water, span)
 			boost := boostByFish[key]
 			if boost <= 0 {
 				boost = baitDropFloat(tunables["fish_active_zone_boost"], 12)
@@ -435,7 +425,7 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 		for _, hc := range p.ZoneCells {
 			hotKeys[paint.CellKey(hc[0], hc[1])] = struct{}{}
 		}
-		total, hotSum, minCold := hotspotSums(p, hotKeys, waterCount)
+		total, hotSum, minCold := hotspotSums(p, hotKeys, water, span)
 		if hotSum > 0 && total > hotSum {
 			configured := boostByFish[fishKey]
 			if configured <= 0 {

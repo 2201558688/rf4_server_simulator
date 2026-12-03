@@ -140,17 +140,7 @@ func (s *Server) handleFishBaitRanks(w http.ResponseWriter, r *http.Request) {
 		rows.Close()
 	}
 	span := int(baitDropClamp(baitDropFloat(tunables["fish_active_zone_span"], 128), 4, 512))
-	waterCount := 0
-	if water, e := s.db.ListFishWaterCells(ctx, loc); e == nil {
-		for _, c := range water {
-			if c.Depth > 0 {
-				waterCount++
-			}
-		}
-	}
-	if waterCount == 0 {
-		waterCount = span * span
-	}
+	water, _ := s.db.ListFishWaterCells(ctx, loc)
 
 	// 与判鱼同序算点位真实权重：底权重 → 手涂热点零和 → 环境意愿。
 	x, z := (float64(gx)+0.5)*paint.CellM, (float64(gz)+0.5)*paint.CellM
@@ -182,7 +172,7 @@ func (s *Server) handleFishBaitRanks(w http.ResponseWriter, r *http.Request) {
 			for _, hc := range p.ZoneCells {
 				hotCells[paint.CellKey(hc[0], hc[1])] = struct{}{}
 			}
-			total, hotSum, minCold := hotspotSums(p, hotCells, waterCount)
+			total, hotSum, minCold := hotspotSums(p, hotCells, water, span)
 			boost := boostByFish[key]
 			if boost <= 0 {
 				boost = baitDropFloat(tunables["fish_active_zone_boost"], 12)

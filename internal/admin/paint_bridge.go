@@ -58,6 +58,10 @@ func (b *paintBridge) FishPaintGroupKeys(ctx context.Context, loc, group, exclud
 	return b.s.db.FishPaintGroupKeys(ctx, loc, group, exclude)
 }
 
+func (b *paintBridge) SetFishPaintZoneConfigs(ctx context.Context, loc string, items []paint.ZoneConfigItem) error {
+	return b.s.db.SetFishPaintZoneConfigs(ctx, loc, items)
+}
+
 func (b *paintBridge) SetFishPaintZoneConfigForKeys(ctx context.Context, loc string, keys []string, mode string, points [][2]int) error {
 	return b.s.db.SetFishPaintZoneConfigForKeys(ctx, loc, keys, mode, points)
 }

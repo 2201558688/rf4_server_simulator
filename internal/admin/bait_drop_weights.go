@@ -87,7 +87,7 @@ func baitDropClamp(v, lo, hi float64) float64 {
 
 // hotspotSums 给落点详情/饵排名/鱼获预期共用：算一条鱼的活动区 S、热点 Sh，
 // 以及非热点格里最低基础权重 minCold。minCold 是「折算后不低于 1」的约束入口。
-func hotspotSums(p paint.FishPaint, hot map[int64]struct{}, waterCount int) (total, hotSum, minCold float64) {
+func hotspotSums(p paint.FishPaint, hot map[int64]struct{}, water []paint.WaterCell, span int) (total, hotSum, minCold float64) {
 	if p.Mode == "area" && len(p.Cells) > 0 {
 		for _, c := range p.Cells {
 			w := float64(c[2])
@@ -101,8 +101,25 @@ func hotspotSums(p paint.FishPaint, hot map[int64]struct{}, waterCount int) (tot
 		return total, hotSum, minCold
 	}
 	minCold = float64(p.Weight)
-	total = minCold * float64(waterCount)
-	hotSum = minCold * float64(len(hot))
+	painted, count, hotCount := false, 0, 0
+	for _, cell := range water {
+		if cell.Depth <= 0 {
+			continue
+		}
+		painted = true
+		if p.Mode == "deep" && float64(cell.Depth) < p.DeepMinM {
+			continue
+		}
+		count++
+		if _, ok := hot[paint.CellKey(cell.GX, cell.GZ)]; ok {
+			hotCount++
+		}
+	}
+	if !painted {
+		count, hotCount = span*span, len(hot)
+	}
+	total = minCold * float64(count)
+	hotSum = minCold * float64(hotCount)
 	return total, hotSum, minCold
 }
 
@@ -248,17 +265,7 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 		rows.Close()
 	}
 	span := int(baitDropClamp(baitDropFloat(tunables["fish_active_zone_span"], 128), 4, 512))
-	waterCount := 0
-	if water, e := s.db.ListFishWaterCells(ctx, loc); e == nil {
-		for _, c := range water {
-			if c.Depth > 0 {
-				waterCount++
-			}
-		}
-	}
-	if waterCount == 0 {
-		waterCount = span * span // 没涂水域 → 全图皆水域的名义格数
-	}
+	water, _ := s.db.ListFishWaterCells(ctx, loc)
 
 	// 生态化权重链（与判鱼 bait_first_roll.go 同序）：
 	//   点位底权重（roster/override/paint）→ 手涂热点零和聚团 → 环境咬钩意愿。
@@ -294,7 +301,7 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 			for _, hc := range p.ZoneCells {
 				hotCells[paint.CellKey(hc[0], hc[1])] = struct{}{}
 			}
-			total, hotSum, minCold := hotspotSums(p, hotCells, waterCount)
+			total, hotSum, minCold := hotspotSums(p, hotCells, water, span)
 			boost := boostByFish[key]
 			if boost <= 0 {
 				boost = baitDropFloat(tunables["fish_active_zone_boost"], 12)
