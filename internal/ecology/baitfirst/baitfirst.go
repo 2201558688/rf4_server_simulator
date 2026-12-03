@@ -33,7 +33,7 @@ type Candidate struct {
 }
 
 // NormalizeWeights 计算每条候选鱼在本点位的有效份额 = Weight × Chance。
-// 非正数与非法值丢弃；全零时按有鱼的项给 1，保持旧的全零回退语义。
+// 非正数与非法值丢弃；全部无有效份额时保持空轮，不把零开口率候选重新放回。
 // 返回切片与传入候选一一对应；它只用于掷骰顺序与单鱼概率分子，概率分母
 // 由调用方传入本点位全部鱼的权重和（presentSum），不在这里求和。
 func NormalizeWeights(cands []Candidate) []float64 {
@@ -56,7 +56,8 @@ func NormalizeWeights(cands []Candidate) []float64 {
 	}
 	if sumShares(out) <= 0 {
 		for i, c := range cands {
-			if c.Weight > 0 && !math.IsNaN(c.Weight) && !math.IsInf(c.Weight, 0) {
+			if c.Weight > 0 && !math.IsNaN(c.Weight) && !math.IsInf(c.Weight, 0) &&
+				c.Chance > 0 && !math.IsNaN(c.Chance) && !math.IsInf(c.Chance, 0) {
 				out[i] = 1
 			}
 		}
@@ -64,7 +65,7 @@ func NormalizeWeights(cands []Candidate) []float64 {
 	return out
 }
 
-// sumShares 把全部候选的份额求和，作为抽表概率的动态分母。
+// sumShares 把全部候选的份额求和，在 presentSum 无效时作为回退分母。
 func sumShares(shares []float64) float64 {
 	total := 0.0
 	for _, s := range shares {
@@ -86,8 +87,8 @@ type Pick struct {
 //
 // 分母口径（2026-12-02 锁定）：presentSum = 本点位所有会出现的鱼的权重和，
 // 含不吃这款饵的鱼——鱼都在那里，吃饵的鱼要从其它鱼的缝隙里挤过去。
-// presentSum<=0（或非法）时回退为候选份额和 sumShares，兼容没有点位全鱼
-// 信息的纯逻辑调用与旧单测。分母再受可选 denomFloor 下限约束；
+// presentSum<=0（或非法）时回退为候选份额和 sumShares。分母再受可选
+// denomFloor 下限约束；
 // tierFilter>=0 时只尝试该档，但分母仍是点位全鱼，保证单档检查点与整表
 // 抽鱼的每条鱼概率完全同口径。
 func pickOnce(cands []Candidate, shares []float64, presentSum float64, denomFloor float64, tierFilter int, rng func() float64) Pick {
