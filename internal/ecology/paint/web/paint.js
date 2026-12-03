@@ -1791,6 +1791,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
   async function saveAll() {
     // 兜底保存：正常改动已由 markDirty 自动写库，这里处理自动保存尚未完成的尾部改动。
     if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null; }
+    const saveSeq = S.changeSeq || 0;
     // 只保存真正改过的鱼。只选中查看属性生成的占位配置（touched=false）不发；
     // 切成区域却没涂格子的配置后端会拒绝（至少要涂一个格子），必须跳过或改删。
     const toSave = [], toDelete = [];
@@ -1812,6 +1813,11 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         cfg.persisted = true;
       }
       for (const key of toDelete) await post('/api/fish/paint/delete', { loc, fish_key: key });
+      if (saveSeq !== (S.changeSeq || 0)) {
+        S.dirty = true;
+        toast('保存期间产生了新的修改，旧请求已提交，新改动仍保留为待保存', 'warn');
+        return;
+      }
       S.dirty = false;
       await reload();
       refreshProps(); refreshList(); drawPaint(); drawActive(); updateSideStats();

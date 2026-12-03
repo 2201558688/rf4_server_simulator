@@ -85,6 +85,32 @@ func baitDropClamp(v, lo, hi float64) float64 {
 	return v
 }
 
+func (s *Server) ecologyPaintBoosts(ctx context.Context, loc string) map[string]float64 {
+	out := map[string]float64{}
+	rows, err := s.db.SQL.QueryContext(ctx, `
+		SELECT p.fish_key,
+		       CASE
+		           WHEN b.source LIKE 'fish_config_all%' AND p.weight>0 THEN
+		               CASE WHEN p.weight<=5 THEN 3 WHEN p.weight<=12 THEN 6 ELSE 12 END
+		           ELSE COALESCE(b.boost, CASE WHEN p.weight<=5 THEN 3 WHEN p.weight<=12 THEN 6 ELSE 12 END)
+		       END
+		  FROM fish_paint p
+		  LEFT JOIN fish_active_boost b ON b.loc=p.loc AND b.fish_key=p.fish_key
+		 WHERE p.loc=?`, loc)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		var boost float64
+		if rows.Scan(&key, &boost) == nil && boost > 0 {
+			out[key] = boost
+		}
+	}
+	return out
+}
+
 // hotspotSums 给落点详情/饵排名/鱼获预期共用：算一条鱼的活动区 S、热点 Sh，
 // 以及非热点格里最低基础权重 minCold。minCold 是「折算后不低于 1」的约束入口。
 func hotspotSums(p paint.FishPaint, hot map[int64]struct{}, water []paint.WaterCell, span int) (total, hotSum, minCold float64) {
@@ -253,17 +279,7 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 聚团强度真源按 (水域,鱼种) 稀有度分档。
-	boostByFish := map[string]float64{}
-	if rows, e := s.db.SQL.QueryContext(ctx, `SELECT fish_key,boost FROM fish_active_boost WHERE loc=?`, loc); e == nil {
-		for rows.Next() {
-			var fk string
-			var b float64
-			if rows.Scan(&fk, &b) == nil && b > 0 {
-				boostByFish[fk] = b
-			}
-		}
-		rows.Close()
-	}
+	boostByFish := s.ecologyPaintBoosts(ctx, loc)
 	span := int(baitDropClamp(baitDropFloat(tunables["fish_active_zone_span"], 128), 4, 512))
 	water, _ := s.db.ListFishWaterCells(ctx, loc)
 

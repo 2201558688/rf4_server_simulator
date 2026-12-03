@@ -170,17 +170,7 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 		}
 		rows.Close()
 	}
-	boostByFish := map[string]float64{}
-	if rows, e := s.db.SQL.QueryContext(ctx, `SELECT fish_key,boost FROM fish_active_boost WHERE loc=?`, loc); e == nil {
-		for rows.Next() {
-			var fk string
-			var b float64
-			if rows.Scan(&fk, &b) == nil && b > 0 {
-				boostByFish[fk] = b
-			}
-		}
-		rows.Close()
-	}
+	boostByFish := s.ecologyPaintBoosts(ctx, loc)
 	span := int(baitDropClamp(baitDropFloat(tunables["fish_active_zone_span"], 128), 4, 512))
 	water, _ := s.db.ListFishWaterCells(ctx, loc)
 
