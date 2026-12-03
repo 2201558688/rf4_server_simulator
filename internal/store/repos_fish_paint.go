@@ -306,14 +306,19 @@ func (d *DB) SetFishPaintZoneConfigForKeys(ctx context.Context, loc string, keys
 	}
 	p := FishPaint{ZoneMode: mode, Points: deduped}
 	raw := p.PointsJSON()
+	tx, err := d.SQL.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	for _, key := range keys {
-		if _, err := d.SQL.ExecContext(ctx,
+		if _, err := tx.ExecContext(ctx,
 			`UPDATE fish_paint SET zone_mode=?,zone_points_json=? WHERE loc=? AND fish_key=?`,
 			mode, raw, loc, key); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 // SetFishPaintZoneEnabled 只切换一条鱼的活跃区总开关，不碰其它画笔字段。
