@@ -254,14 +254,15 @@ func TestWebFS(t *testing.T) {
 
 // zoneConfigDeps 只记录 SaveZoneConfig 会用到的调用，其余接口给空实现。
 type zoneConfigDeps struct {
-	configs      []ZoneConfigItem
-	queues       []string
-	audits       []string
-	water        []WaterCell
-	replacedRows []FishPaint
-	saveCalls    int
-	clearCalls   int
-	replaceCalls int
+	configs        []ZoneConfigItem
+	queues         []string
+	audits         []string
+	water          []WaterCell
+	replacedRows   []FishPaint
+	replacedBoosts map[string]FishBoost
+	saveCalls      int
+	clearCalls     int
+	replaceCalls   int
 }
 
 func (d *zoneConfigDeps) ListFishPaint(context.Context, string) ([]FishPaint, error) { return nil, nil }
@@ -272,9 +273,10 @@ func (d *zoneConfigDeps) SaveFishPaint(context.Context, *FishPaint, string) erro
 	d.saveCalls++
 	return nil
 }
-func (d *zoneConfigDeps) ReplaceFishPaintLoc(_ context.Context, _ string, rows []FishPaint, _ string) error {
+func (d *zoneConfigDeps) ReplaceFishPaintLoc(_ context.Context, _ string, rows []FishPaint, boosts map[string]FishBoost, _ string) error {
 	d.replaceCalls++
 	d.replacedRows = append([]FishPaint(nil), rows...)
+	d.replacedBoosts = boosts
 	return nil
 }
 func (d *zoneConfigDeps) DeleteFishPaint(context.Context, string, string) error { return nil }

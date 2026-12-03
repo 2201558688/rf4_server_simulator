@@ -41,6 +41,7 @@ func TestImportBundleValidation(t *testing.T) {
 		Format: FishBundleFormat, Version: BundleVersion, Loc: "来源图",
 		Rows: []FishPaint{{FishKey: "carp", Mode: "global", Weight: 10, Color: "#ff6b6b", DeepMinM: 8,
 			ZoneCells: [][2]int{{3, 4}}, Points: [][2]int{{5, 6}}}},
+		Boosts: map[string]FishBoost{"carp": {Boost: 9, Source: "admin"}},
 		// v1 老格式字段：导入时应容忍但不写回。
 		GlobalZone:  &GlobalZonePoints{ZoneMode: "fixed", Points: [][2]int{{9, 9}}},
 		ActiveZones: []FishActiveZone{{FishKey: "carp", TempWeight: 4}},
@@ -58,6 +59,9 @@ func TestImportBundleValidation(t *testing.T) {
 	if d.replaceCalls != 1 || d.clearCalls != 0 || d.saveCalls != 0 || len(d.replacedRows) != 1 {
 		t.Fatalf("import must use one atomic replace: replace=%d clear=%d save=%d rows=%d",
 			d.replaceCalls, d.clearCalls, d.saveCalls, len(d.replacedRows))
+	}
+	if d.replacedBoosts["carp"].Boost != 9 {
+		t.Fatalf("fish boost was not imported: %+v", d.replacedBoosts)
 	}
 
 	water := &WaterBundle{

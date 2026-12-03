@@ -198,15 +198,34 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 		keys = append(keys, r.FishKey)
 		wts = append(wts, r.Catches)
 	}
-	if ovs, oerr := s.DB.FishWeightOverrides(ctx, statLoc); oerr == nil {
+	strict := s.tunableF("fish_bait_rules_enabled", 0) == 1
+	distributionEnabled := s.tunableF("fish_distribution_enabled", 0) == 1
+	if ovs, oerr := s.DB.FishWeightOverrides(ctx, statLoc); oerr == nil && len(ovs) > 0 {
+		seen := make(map[string]int, len(keys))
 		for i, key := range keys {
-			if ov, ok := ovs[key]; ok {
-				if ov.Enabled && ov.Weight > 0 {
-					wts[i] = ov.Weight
-				} else {
-					wts[i] = 0
-				}
+			seen[key] = i
+		}
+		base := append([]float64(nil), wts...)
+		hasPositive := false
+		for key, ov := range ovs {
+			i, ok := seen[key]
+			if !ok {
+				keys = append(keys, key)
+				wts = append(wts, 0)
+				i = len(wts) - 1
+				seen[key] = i
 			}
+			if !ov.Enabled || ov.Weight <= 0 {
+				wts[i] = 0
+				continue
+			}
+			wts[i] = ov.Weight
+			hasPositive = true
+		}
+		if !hasPositive && !strict && !distributionEnabled && s.tunableF("fish_weather_enabled", 0) != 1 {
+			copy(wts, base)
+			keys = keys[:len(roster)]
+			wts = wts[:len(roster)]
 		}
 	}
 	if gate := s.biteGateConfig(); gate.enabled {
@@ -238,7 +257,7 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 	s.applyFishHotspot(ctx, statLoc, keys, wts, c)
 	applyFishSpotBias(keys, wts, c.runtime.spotPref, c.runtime.spotData)
 	s.applyGroundbaitWeight(ctx, &c, keys, wts)
-	if s.tunableF("fish_distribution_enabled", 0) == 1 &&
+	if distributionEnabled &&
 		(c.query == nil || !c.query.regional) {
 		applyFishDistribution(statLoc, keys, wts, c)
 	}
@@ -282,7 +301,8 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 		if !s.baitFirstDielAllows(ctx, c, key) {
 			continue
 		}
-		chance := happyHourBiteChance(fishingBaitInterest(1.0, bonus), s.weatherFishActivity(key, c))
+		chance := happyHourBiteChance(fishingBaitInterest(1.0, bonus), c.happyBite)
+		chance *= clampFloat(s.weatherFishActivity(key, c), 0, 1)
 		cand := baitfirst.Candidate{FishKey: key, Weight: wts[i], Chance: chance, Tier: tier}
 		byKey[key] = cand
 		cands = append(cands, cand)
@@ -357,7 +377,8 @@ func (s *Server) rerollBaitFirstLureLocked(sess *Session, st *FishState, now tim
 		!st.BaitFirstLureReroll || !rigTypeLureFamily[st.RigType] {
 		return false, false
 	}
-	rollCtx := baitFirstContext(st, st.Loc, now, sess.weatherAt(st.Loc, now))
+	rollCtx := s.baitFirstContext(st, st.Loc, now, sess.weatherAt(st.Loc, now))
+	rollCtx.happyBite = sess.currentHappyHour().BiteBonus
 	statLoc := s.cachedResolveStatLoc(s.dbCtx(), rollCtx, st.Loc)
 	pick := s.selectBaitFirstFish(s.dbCtx(), rollCtx, statLoc, st.Bonus)
 	if pick.Empty || pick.Species == "" {
@@ -500,16 +521,25 @@ func primaryBaitID(baits []string) string {
 }
 
 // baitFirstContext 构造预抽鱼用的判鱼上下文；位置/水层取当前已知状态。
-func baitFirstContext(st *FishState, loc string, now time.Time, weather fishingWeather) fishRollContext {
+func (s *Server) baitFirstContext(st *FishState, loc string, now time.Time, weather fishingWeather) fishRollContext {
 	x, z, hasPos := st.CastPosX, st.CastPosZ, st.HasCastPos
 	if !hasPos {
 		x, z, hasPos = st.PosX, st.PosZ, st.HasPos
 	}
+	baits := []string{st.Bait}
+	if s.DB != nil && st.GearGuid != "" {
+		if all := s.currentBaits(s.dbCtx(), st.GearGuid); len(all) > 0 {
+			baits = all
+		}
+	}
+	boatOn, boatKnown := st.onBoatLocked(now.Unix())
+	marineLayer, marineLayerKnown := s.marineContextLayer(st)
 	return fishRollContext{
-		x: x, z: z, hasPos: hasPos, spot: st.Spot, loc: loc, uid: 0,
-		now: now, weather: weather, rigType: st.RigType, forRig: true,
+		x: x, z: z, hasPos: hasPos, spot: st.Spot, loc: loc, uid: st.persist.uid,
+		now: now, weather: weather, rigType: st.RigType, forRig: true, skill: st.Bonus,
+		onBoat: boatOn, boatKnown: boatKnown, marineLayer: marineLayer, marineLayerKnown: marineLayerKnown,
 		depthCM:   st.effectiveBaitDepthCMLocked(now),
 		lureLayer: st.LureLayer, lureAction: st.LureAction, lureMask: st.LureMotionMask,
-		lureSpeed: st.ReelSetting, baits: []string{st.Bait},
+		lureSpeed: st.ReelSetting, baits: baits,
 	}
 }

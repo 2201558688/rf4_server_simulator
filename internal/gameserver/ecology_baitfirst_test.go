@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"rf4server/internal/ecology/paint"
 	"rf4server/internal/store"
 )
 
@@ -40,22 +41,35 @@ func TestBaitFirstCandidateTableAppliesFishZones(t *testing.T) {
 }
 
 func TestBaitFirstCandidateTableAppliesBiteGates(t *testing.T) {
-	s, _ := seedBaitRuleTest(t)
+	s, db := seedBaitRuleTest(t)
+	if _, err := db.SQL.Exec(`INSERT OR REPLACE INTO fish_ecology(fish_key,diet_json,enabled) VALUES
+		('c.roach','{"worm":0.9,"lure":0.5}',1),
+		('frog','{"worm":0.1,"lure":0.2}',1)`); err != nil {
+		t.Fatal(err)
+	}
 	setBiteGateSwitch(t, s, "1")
+	setBaitRuleTunable(t, s, "bite_gate_diet_floor", "0")
 	ctx := context.Background()
 	c := fishRollContext{
-		loc: "level_900_rules", baits: []string{"rule_lure"}, now: time.Now(),
-		x: 100, z: 100, hasPos: true, rigType: 5, lureLayer: .3, cache: newFishingRollCache(),
+		loc: "level_900_rules", baits: []string{"rule_worm"}, now: time.Now(),
+		x: 100, z: 100, hasPos: true, rigType: 12, cache: newFishingRollCache(),
 	}
 	statLoc := s.cachedResolveStatLoc(ctx, c, c.loc)
 	cands, _, _, _, ok := s.baitFirstCandidateTable(ctx, c, statLoc, neutralFishingSkillBonus())
 	if !ok {
 		t.Fatal("candidate table unavailable")
 	}
+	foundRoach := false
 	for _, cand := range cands {
+		if cand.FishKey == "c.roach" {
+			foundRoach = true
+		}
 		if cand.FishKey == "frog" {
 			t.Fatal("bite gate let lure-nonpredator frog into bait-first candidates")
 		}
+	}
+	if !foundRoach {
+		t.Fatal("bite gate removed a valid worm-eating candidate")
 	}
 }
 
@@ -75,6 +89,24 @@ func TestFishActiveBoostUsesPaintWeightFallback(t *testing.T) {
 	}
 	if boost, _, ok := s.fishActiveBoostFor(context.Background(), "rules-test", "frog"); ok {
 		t.Fatalf("unexpected fallback boost for unconfigured fish: %v", boost)
+	}
+}
+
+func TestDeepHotspotOnlyCountsHabitatWater(t *testing.T) {
+	s, db := seedBaitRuleTest(t)
+	ctx := context.Background()
+	cells := []store.WaterCell{{GX: 0, GZ: 0, Kind: "river", Depth: 5}, {GX: 1, GZ: 0, Kind: "river", Depth: 20}}
+	for i := 2; i < 101; i++ {
+		cells = append(cells, store.WaterCell{GX: i, GZ: 0, Kind: "river", Depth: 5})
+	}
+	if err := db.ReplaceFishWaterCells(ctx, "rules-test", cells); err != nil {
+		t.Fatal(err)
+	}
+	p := store.FishPaint{Loc: "rules-test", FishKey: "c.roach", Mode: "deep", Weight: 10, DeepMinM: 15}
+	hot := map[int64]struct{}{paint.CellKey(1, 0): {}}
+	act := s.hotspotActivityOf(ctx, "rules-test", p, hot)
+	if act.total != 10 || act.hot != 10 {
+		t.Fatalf("deep hotspot activity total=%v hot=%v, want only habitat water 10/10", act.total, act.hot)
 	}
 }
 

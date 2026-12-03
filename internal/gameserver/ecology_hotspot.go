@@ -78,7 +78,7 @@ func (s *Server) activityTotalOf(ctx context.Context, loc string, p paint.FishPa
 		if cells, err := s.DB.ListFishWaterCells(ctx, loc); err == nil {
 			n := 0
 			for _, cell := range cells {
-				if cell.Depth > 0 {
+				if cell.Depth > 0 && (p.Mode != "deep" || float64(cell.Depth) >= p.DeepMinM) {
 					n++
 				}
 			}
@@ -119,7 +119,7 @@ func (s *Server) hotspotActivityOf(ctx context.Context, loc string, p paint.Fish
 		if cells, err := s.DB.ListFishWaterCells(ctx, loc); err == nil {
 			valid := make([]paint.WaterCell, 0, len(cells))
 			for _, cell := range cells {
-				if cell.Depth > 0 {
+				if cell.Depth > 0 && (p.Mode != "deep" || float64(cell.Depth) >= p.DeepMinM) {
 					valid = append(valid, cell)
 				}
 			}

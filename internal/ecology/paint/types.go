@@ -43,6 +43,12 @@ type GlobalZonePoints struct {
 	UpdatedBy string   `json:"updated_by,omitempty"`
 }
 
+// FishBoost 是随鱼群配置导出的单鱼热点倍率。
+type FishBoost struct {
+	Boost  float64 `json:"boost"`
+	Source string  `json:"source,omitempty"`
+}
+
 // ZoneConfigItem 是活跃区模式/固定点位的即时写入项；只改 fish_paint 的
 // zone_mode 与 zone_points_json 两列，不碰涂色、权重、分组等其它字段。
 // Mode 为空按 area 处理，便于旧调用方继续校验固定点位数量。
