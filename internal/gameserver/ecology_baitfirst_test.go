@@ -2,6 +2,7 @@ package gameserver
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -12,6 +13,15 @@ import (
 func TestBaitFirstRollDefaultsOff(t *testing.T) {
 	if (&Server{}).baitFirstEnabled() {
 		t.Fatal("bait-first roll must be disabled without an explicit tunable")
+	}
+}
+
+func TestBaitFirstChanceUsesWeatherAndHappyHour(t *testing.T) {
+	if got := baitFirstChance(.2, 0); got != .2 {
+		t.Fatalf("base chance=%v, want .2", got)
+	}
+	if got := baitFirstChance(.2, .1); math.Abs(got-.22) > 1e-9 {
+		t.Fatalf("happy-hour chance=%v, want .22", got)
 	}
 }
 

@@ -160,6 +160,23 @@ func (s *Server) baitFirstTier(fishKey, baitID string, c fishRollContext) int {
 	return baitfirst.TierBad
 }
 
+func (s *Server) baitFirstTierForBaits(fishKey string, baits []string, c fishRollContext) int {
+	best := baitfirst.TierBad
+	for _, bait := range baits {
+		if bait == "" {
+			continue
+		}
+		if tier := s.baitFirstTier(fishKey, bait, c); tier < best {
+			best = tier
+		}
+	}
+	return best
+}
+
+func baitFirstChance(activity, happyBonus float64) float64 {
+	return math.Min(1, clampFloat(activity, 0, 1)*(1+clampFloat(happyBonus, 0, .1)))
+}
+
 // lureOnlyFish 判断该鱼食性是否几乎只有拟饵（只吃拟饵的鱼无证据时随机好/中）。
 func (s *Server) lureOnlyFish(fishKey string) bool {
 	p := s.fishEcology(s.dbCtx(), fishKey)
@@ -187,6 +204,7 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 	if s.DB == nil || statLoc == "" || len(c.baits) == 0 {
 		return nil, nil, nil, 0, false
 	}
+	c.skill = bonus
 	s.prepareFishRollRuntime(ctx, &c, statLoc)
 	roster, err := s.cachedLocRoster(ctx, c, statLoc)
 	if err != nil || len(roster) == 0 {
@@ -295,14 +313,13 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 		if wts[i] <= 0 || !allowed[key] {
 			continue
 		}
-		tier := s.baitFirstTier(key, primaryBaitID(c.baits), c)
+		tier := s.baitFirstTierForBaits(key, c.baits, c)
 		// 昼夜门禁前置到抽表前：此刻不在口的鱼直接不进候选，动态分母让给
 		// 当前在口的鱼，避免夜行鱼白天被抽中后门禁否掉再抽的连续空轮。
 		if !s.baitFirstDielAllows(ctx, c, key) {
 			continue
 		}
-		chance := happyHourBiteChance(fishingBaitInterest(1.0, bonus), c.happyBite)
-		chance *= clampFloat(s.weatherFishActivity(key, c), 0, 1)
+		chance := baitFirstChance(s.weatherFishActivity(key, c), c.happyBite)
 		cand := baitfirst.Candidate{FishKey: key, Weight: wts[i], Chance: chance, Tier: tier}
 		byKey[key] = cand
 		cands = append(cands, cand)
