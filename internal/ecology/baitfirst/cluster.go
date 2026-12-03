@@ -9,7 +9,7 @@ func round2(v float64) float64 {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return 0
 	}
-	return math.Round(v*100) / 100
+	return math.Round(v/ClusterPrecision) * ClusterPrecision
 }
 
 // ClusterRedistributeFromSums 计算「零和聚团」的两个折算因子。
@@ -73,7 +73,7 @@ func ClusterMaxBoost(S, Sh, minCold float64) float64 {
 
 // ClusterRedistributeWithFloor 与 ClusterRedistributeFromSums 同口径，
 // 但额外保证折算后非热点格最低权重不低于 ClusterMinCellWeight。
-// 生产链路（判鱼、落点详情、鱼获预期）统一走这里；旧函数保留给兼容调用。
+// 本包尚未接线；后续发鱼链接入时，判鱼、落点详情与鱼获预期统一走这里。
 func ClusterRedistributeWithFloor(S, Sh, minCold, boost float64) (hotFactor, coldFactor float64, active bool) {
 	cap := ClusterMaxBoost(S, Sh, minCold)
 	if cap <= 1 {

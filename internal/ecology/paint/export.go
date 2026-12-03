@@ -229,6 +229,9 @@ func (sv *Service) ImportFishBundle(ctx context.Context, b *FishBundle, loc, act
 		if err := p.Validate(); err != nil {
 			return nil, bad("第 " + strconv.Itoa(i+1) + " 条鱼 " + p.FishKey + "：" + err.Error())
 		}
+		if err := sv.validateHotspotWater(ctx, p); err != nil {
+			return nil, err
+		}
 		if p.Weight > limit {
 			return nil, bad(p.FishKey + " 基础权重超过上限 " + strconv.Itoa(limit))
 		}
@@ -250,14 +253,9 @@ func (sv *Service) ImportFishBundle(ctx context.Context, b *FishBundle, loc, act
 		}
 	}
 
-	// 先整图清空，再逐条写回；不调用 SavePaint，避免每条鱼各推一次队列消息。
-	if err := sv.Deps.ClearFishPaintLoc(ctx, loc); err != nil {
+	// 整图替换必须由数据层在一个事务中完成；失败时保留导入前的配置。
+	if err := sv.Deps.ReplaceFishPaintLoc(ctx, loc, b.Rows, actor); err != nil {
 		return nil, failed(err)
-	}
-	for i := range b.Rows {
-		if err := sv.Deps.SaveFishPaint(ctx, &b.Rows[i], actor); err != nil {
-			return nil, failed(err)
-		}
 	}
 	// v1 老文件可能带 global_zone / active_zones：生态化后两者都已废弃，
 	// 读入时容忍但不写回；热点与点位已在每行的 zone_cells / zone_points 里。

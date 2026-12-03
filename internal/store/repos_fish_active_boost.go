@@ -1,6 +1,10 @@
 package store
 
-import "context"
+import (
+	"context"
+	"database/sql"
+	"errors"
+)
 
 // FishActiveBoost 是一条 (水域,鱼种) 的活跃倍率配置：按权重稀有度分档，
 // 极其罕见(权重1~5)×3、罕见(6~12)×6、普通(13+)×12（2026-12-02 重设）。作为判鱼/生成活跃区
@@ -37,10 +41,24 @@ func (d *DB) FishActiveBoostInfoFor(ctx context.Context, loc, fishKey string) (b
 	err := d.SQL.QueryRowContext(ctx,
 		`SELECT boost,rarity_class,source FROM fish_active_boost WHERE loc=? AND fish_key=?`, loc, fishKey).
 		Scan(&boost, &rarityClass, &source)
-	if err != nil {
+	if err == nil {
+		return boost, rarityClass, source, true
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, 0, "", false
 	}
-	return boost, rarityClass, source, true
+	var weight float64
+	err = d.SQL.QueryRowContext(ctx,
+		`SELECT CAST(weight AS REAL) FROM fish_paint WHERE loc=? AND fish_key=?`, loc, fishKey).Scan(&weight)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = d.SQL.QueryRowContext(ctx,
+			`SELECT weight FROM brush_weight_preset WHERE loc=? AND fish_key=?`, loc, fishKey).Scan(&weight)
+	}
+	if err != nil || weight <= 0 {
+		return 0, 0, "", false
+	}
+	boost, rarityClass = defaultFishActiveBoost(weight)
+	return boost, rarityClass, "fish_config_all_20261202_tier3_6_12", true
 }
 
 // SetFishActiveBoost 写入/更新单条 (水域,鱼种) 的活跃倍率，供后台画笔逐鱼编辑。
@@ -57,12 +75,8 @@ func (d *DB) SetFishActiveBoost(ctx context.Context, loc, fishKey string, boost 
 
 // FishActiveBoostFor 读取单条 (水域,鱼种) 的聚团强度；不存在时 found=false。
 func (d *DB) FishActiveBoostFor(ctx context.Context, loc, fishKey string) (float64, bool) {
-	var boost float64
-	if err := d.SQL.QueryRowContext(ctx,
-		`SELECT boost FROM fish_active_boost WHERE loc=? AND fish_key=?`, loc, fishKey).Scan(&boost); err != nil {
-		return 0, false
-	}
-	return boost, true
+	boost, _, _, found := d.FishActiveBoostInfoFor(ctx, loc, fishKey)
+	return boost, found
 }
 
 // UpdateFishActiveBoostValue 只改倍率值，保留已有 rarity_class 分档标签。
@@ -76,4 +90,15 @@ func (d *DB) UpdateFishActiveBoostValue(ctx context.Context, loc, fishKey string
 		   boost=excluded.boost, source=excluded.source, updated_ts=excluded.updated_ts`,
 		loc, fishKey, boost, loc, fishKey, source)
 	return err
+}
+
+func defaultFishActiveBoost(weight float64) (boost float64, rarityClass int64) {
+	switch {
+	case weight <= 5:
+		return 3, 1
+	case weight <= 12:
+		return 6, 2
+	default:
+		return 12, 4
+	}
 }

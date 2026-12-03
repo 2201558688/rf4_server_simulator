@@ -29,8 +29,11 @@ func TestNormalizeWeights(t *testing.T) {
 func TestNormalizeWeightsAllZero(t *testing.T) {
 	c := []Candidate{{FishKey: "a", Weight: 1, Chance: 0}, {FishKey: "b", Weight: -1}}
 	s := NormalizeWeights(c)
-	if math.Abs(s[0]-1) > 1e-9 || s[1] != 0 || math.Abs(sumShares(s)-1) > 1e-9 {
-		t.Fatalf("fallback shares=%v", s)
+	if s[0] != 0 || s[1] != 0 || sumShares(s) != 0 {
+		t.Fatalf("zero-chance candidates must stay empty: shares=%v", s)
+	}
+	if p := SequentialPick(c, s, 0, 0, func() float64 { return 0 }); p.Good {
+		t.Fatalf("zero-chance candidate was picked: %+v", p)
 	}
 }
 
@@ -52,8 +55,8 @@ func TestSequentialPickDynamicDenominatorUnbounded(t *testing.T) {
 // 抽鱼循环已删除：整表只掷一轮，好档优先且命中即停。
 func TestSequentialPickSinglePassPriority(t *testing.T) {
 	c := []Candidate{
-		{FishKey: "bad", Weight: 100, Tier: TierBad},
-		{FishKey: "good", Weight: 10, Tier: TierGood},
+		{FishKey: "bad", Weight: 100, Chance: 1, Tier: TierBad},
+		{FishKey: "good", Weight: 10, Chance: 1, Tier: TierGood},
 	}
 	shares := NormalizeWeights(c)
 	calls := 0
@@ -71,9 +74,9 @@ func TestSequentialPickSinglePassPriority(t *testing.T) {
 // 三档检查点：只抽指定档位的鱼，且分母仍是全表份额。
 func TestPickFromTier(t *testing.T) {
 	c := []Candidate{
-		{FishKey: "good", Weight: 10, Tier: TierGood},
-		{FishKey: "mid", Weight: 20, Tier: TierMid},
-		{FishKey: "bad", Weight: 30, Tier: TierBad},
+		{FishKey: "good", Weight: 10, Chance: 1, Tier: TierGood},
+		{FishKey: "mid", Weight: 20, Chance: 1, Tier: TierMid},
+		{FishKey: "bad", Weight: 30, Chance: 1, Tier: TierBad},
 	}
 	shares := NormalizeWeights(c)
 	sum := sumShares(shares)
@@ -99,8 +102,8 @@ func TestPickFromTier(t *testing.T) {
 
 func TestSequentialPickEmptyRound(t *testing.T) {
 	c := []Candidate{
-		{FishKey: "good", Weight: 10, Tier: TierGood},
-		{FishKey: "mid", Weight: 20, Tier: TierMid},
+		{FishKey: "good", Weight: 10, Chance: 1, Tier: TierGood},
+		{FishKey: "mid", Weight: 20, Chance: 1, Tier: TierMid},
 	}
 	shares := NormalizeWeights(c)
 	p := SequentialPick(c, shares, sumShares(shares), 0, func() float64 { return 0.99 })

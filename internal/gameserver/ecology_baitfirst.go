@@ -34,7 +34,7 @@ type baitFirstPick struct {
 }
 
 func (s *Server) baitFirstEnabled() bool {
-	return s.tunableF("bait_first_roll_enabled", 1) == 1
+	return s.tunableF("bait_first_roll_enabled", 0) == 1
 }
 
 // baitFirstLureRerollSec 路亚族「饵优先整表抽空」后的独立重排间隔（秒），
@@ -78,7 +78,6 @@ func (s *Server) loadBaitFirstEvidence(ctx context.Context) {
 	if s.baitFirstLoaded {
 		return
 	}
-	s.baitFirstLoaded = true
 	rows, err := s.DB.SQL.QueryContext(ctx, `SELECT fish_key,bait_id,tier,evidence FROM companion_bait_fish`)
 	if err != nil {
 		return
@@ -92,7 +91,11 @@ func (s *Server) loadBaitFirstEvidence(ctx context.Context) {
 			out[fish] = append(out[fish], baitFirstEvidenceRow{Bait: bait, Tier: tier, Evidence: ev})
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return
+	}
 	s.baitFirstEvidence = out
+	s.baitFirstLoaded = true
 }
 
 // baitFirstTier 给一条鱼的某款饵分档：companion 证据等级直接决定档位
@@ -206,8 +209,23 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 			}
 		}
 	}
+	if gate := s.biteGateConfig(); gate.enabled {
+		keys, wts = s.applyBiteGates(ctx, keys, wts, c, gate, statLoc)
+		if len(keys) == 0 {
+			return nil, nil, map[string]baitfirst.Candidate{}, 0, true
+		}
+	}
+	if zk, zw, hit := s.applyFishZoneRoster(ctx, statLoc, keys, wts, c); hit {
+		keys, wts = zk, zw
+		if len(keys) == 0 {
+			return nil, nil, map[string]baitfirst.Candidate{}, 0, true
+		}
+	}
 	if pk, pw, hit := s.applyFishPaint(ctx, statLoc, keys, wts, c); hit {
 		keys, wts = pk, pw
+		if len(keys) == 0 {
+			return nil, nil, map[string]baitfirst.Candidate{}, 0, true
+		}
 	}
 	// ── 生态化权重链（2026-12-02 锁定口径）───────────────────────────────
 	// 0 恒定底数（上面 roster → override → fish_paint 已完成）；
@@ -220,6 +238,10 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 	s.applyFishHotspot(ctx, statLoc, keys, wts, c)
 	applyFishSpotBias(keys, wts, c.runtime.spotPref, c.runtime.spotData)
 	s.applyGroundbaitWeight(ctx, &c, keys, wts)
+	if s.tunableF("fish_distribution_enabled", 0) == 1 &&
+		(c.query == nil || !c.query.regional) {
+		applyFishDistribution(statLoc, keys, wts, c)
+	}
 	for i, key := range keys {
 		wts[i] *= s.fishBiteEnvironmentWeight(ctx, key, c)
 	}
