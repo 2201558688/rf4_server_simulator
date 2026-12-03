@@ -1122,6 +1122,8 @@ func (s *Server) execAdminCmd(cmd *AdminCommand) {
 		s.invalidateFishActiveBoosts()
 	case "rebuild_fish_active_zones":
 		// 水域标记变更后按新水域落点重掷本图活跃区，epoch/salt 不变。
+		s.invalidateFishPaint()
+		s.invalidateFishActiveBoosts()
 		s.RebuildFishActiveZonesForLoc(s.dbCtx(), cmd.Loc)
 		s.log.Info("管理指令：活跃区已按水域标记重掷", "水域", cmd.Loc)
 	case "fish_tv_test":

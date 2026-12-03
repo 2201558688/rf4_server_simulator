@@ -82,7 +82,20 @@ func (s *Server) fishActiveBoostFor(ctx context.Context, loc, fishKey string) (b
 	if s.fishBoostCache == nil || time.Since(s.fishBoostAt) >= 30*time.Second {
 		all := make(map[string]map[string]store.FishActiveBoost)
 		// 一次性读全表，避免每鱼一次查询。
-		rows, err := s.DB.SQL.QueryContext(ctx, `SELECT loc,fish_key,boost,rarity_class FROM fish_active_boost`)
+		rows, err := s.DB.SQL.QueryContext(ctx, `
+			SELECT b.loc,b.fish_key,
+			       CASE
+			           WHEN b.source LIKE 'fish_config_all%' AND COALESCE(p.weight,0)>0 THEN
+			               CASE WHEN p.weight<=5 THEN 3 WHEN p.weight<=12 THEN 6 ELSE 12 END
+			           ELSE b.boost
+			       END,
+			       CASE
+			           WHEN b.source LIKE 'fish_config_all%' AND COALESCE(p.weight,0)>0 THEN
+			               CASE WHEN p.weight<=5 THEN 1 WHEN p.weight<=12 THEN 2 ELSE 4 END
+			           ELSE b.rarity_class
+			       END
+			  FROM fish_active_boost b
+			  LEFT JOIN fish_paint p ON p.loc=b.loc AND p.fish_key=b.fish_key`)
 		if err == nil {
 			for rows.Next() {
 				var b store.FishActiveBoost

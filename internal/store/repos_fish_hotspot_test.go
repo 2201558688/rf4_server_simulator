@@ -93,3 +93,23 @@ func TestTrimGlobalHotspotsToWater(t *testing.T) {
 		t.Fatalf("empty water should skip trim: %d %d %v", f, c, err)
 	}
 }
+
+func TestTrimDeepHotspotBelowThreshold(t *testing.T) {
+	db, err := OpenWithStatic(filepath.Join(t.TempDir(), "hotspot-deep-trim.db"), filepath.Join("..", "..", "server_data", "static.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	p := FishPaint{Loc: "deep-loc", FishKey: "deepfish", Mode: "deep", Weight: 20, Color: "#fff",
+		DeepMinM: 15, Enabled: true, ZoneEnabled: true, ZoneCells: [][2]int{{1, 1}}}
+	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if fishes, cells, err := db.TrimGlobalHotspotsToWater(ctx, "deep-loc", []WaterCell{{GX: 1, GZ: 1, Kind: "river", Depth: 10}}, "test"); err != nil || fishes != 1 || cells != 1 {
+		t.Fatalf("deep trim = fish %d cells %d err=%v", fishes, cells, err)
+	}
+}

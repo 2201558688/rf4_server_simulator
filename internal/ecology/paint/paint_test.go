@@ -288,6 +288,10 @@ func (d *zoneConfigDeps) FishPaintGroupFor(context.Context, string, string) stri
 func (d *zoneConfigDeps) FishPaintGroupKeys(context.Context, string, string, string) ([]string, error) {
 	return nil, nil
 }
+func (d *zoneConfigDeps) SetFishPaintZoneConfigs(_ context.Context, _ string, items []ZoneConfigItem) error {
+	d.configs = append(d.configs, items...)
+	return nil
+}
 func (d *zoneConfigDeps) SetFishPaintZoneConfigForKeys(_ context.Context, _ string, keys []string, mode string, points [][2]int) error {
 	for _, key := range keys {
 		d.configs = append(d.configs, ZoneConfigItem{FishKey: key, ZoneMode: mode, ZonePoints: points})
@@ -386,5 +390,17 @@ func TestSavePaintRejectsGlobalHotspotOutsideWater(t *testing.T) {
 	}
 	if d.saveCalls != 0 {
 		t.Fatalf("invalid hotspot reached SaveFishPaint: calls=%d", d.saveCalls)
+	}
+}
+
+func TestSavePaintRejectsDeepHotspotBelowThreshold(t *testing.T) {
+	d := &zoneConfigDeps{water: []WaterCell{{GX: 1, GZ: 1, Kind: "river", Depth: 10}}}
+	sv := NewService(d)
+	p := &FishPaint{
+		Loc: "琥珀湖", FishKey: "carp", Mode: "deep", Weight: 20, Color: "#fff",
+		DeepMinM: 15, ZoneEnabled: true, ZoneCells: [][2]int{{1, 1}},
+	}
+	if err := sv.SavePaint(context.Background(), p, "test"); err == nil || !strings.Contains(err.Error(), "阈值范围") {
+		t.Fatalf("SavePaint error=%v, want deep threshold validation", err)
 	}
 }

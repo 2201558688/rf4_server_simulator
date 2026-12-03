@@ -1717,7 +1717,7 @@ func (s *Server) rollFishFromDBWithRules(loc, bait string, gearCapKg float64, bo
 		if strict && c.forcedSpecies == "" {
 			interest = interests[key]
 		}
-		if c.forRig && !c.acceptHappyHourBite(fishingBaitInterest(interest, bonus), s.weatherFishActivity(key, c)) {
+		if c.forRig && c.forcedSpecies == "" && !c.acceptHappyHourBite(fishingBaitInterest(interest, bonus), s.weatherFishActivity(key, c)) {
 			return nil
 		}
 		if grade <= 0 {

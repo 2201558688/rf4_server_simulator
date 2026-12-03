@@ -155,6 +155,39 @@ func TestSetFishPaintZoneConfigForKeysRejectsMissingFish(t *testing.T) {
 	}
 }
 
+func TestSetFishPaintZoneConfigsIsAtomicAcrossItems(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "zone-config-items.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	p := FishPaint{Loc: "lake", FishKey: "good", Mode: "area", Weight: 10, Color: "#fff",
+		DeepMinM: 8, Enabled: true, Cells: [][3]int{{0, 0, 10}}, ZoneMode: "random"}
+	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
+		t.Fatal(err)
+	}
+	err = db.SetFishPaintZoneConfigs(ctx, "lake", []FishZoneConfigItem{
+		{FishKey: "good", ZoneMode: "fixed", ZonePoints: [][2]int{{1, 1}}},
+		{FishKey: "missing", ZoneMode: "fixed", ZonePoints: [][2]int{{2, 2}}},
+	})
+	if err == nil {
+		t.Fatal("batch zone config should fail on missing item")
+	}
+	var mode string
+	if err := db.SQL.QueryRowContext(ctx,
+		`SELECT zone_mode FROM fish_paint WHERE loc='lake' AND fish_key='good'`,
+	).Scan(&mode); err != nil {
+		t.Fatal(err)
+	}
+	if mode != "random" {
+		t.Fatalf("batch leaked partial zone mode: %q", mode)
+	}
+}
+
 func TestEcologyColumnMigrationsHandlePartialColumns(t *testing.T) {
 	db := openCatchHistoryDBAtVersion(t, 90)
 	if _, err := db.SQL.Exec(`ALTER TABLE fish_paint ADD COLUMN group_name TEXT NOT NULL DEFAULT ''`); err != nil {

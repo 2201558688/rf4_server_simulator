@@ -2,6 +2,7 @@ package gameserver
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -12,6 +13,15 @@ import (
 func TestBaitFirstRollDefaultsOff(t *testing.T) {
 	if (&Server{}).baitFirstEnabled() {
 		t.Fatal("bait-first roll must be disabled without an explicit tunable")
+	}
+}
+
+func TestBaitFirstChanceUsesWeatherAndHappyHour(t *testing.T) {
+	if got := baitFirstChance(.2, 0); got != .2 {
+		t.Fatalf("base chance=%v, want .2", got)
+	}
+	if got := baitFirstChance(.2, .1); math.Abs(got-.22) > 1e-9 {
+		t.Fatalf("happy-hour chance=%v, want .22", got)
 	}
 }
 
@@ -89,6 +99,22 @@ func TestFishActiveBoostUsesPaintWeightFallback(t *testing.T) {
 	}
 	if boost, _, ok := s.fishActiveBoostFor(context.Background(), "rules-test", "frog"); ok {
 		t.Fatalf("unexpected fallback boost for unconfigured fish: %v", boost)
+	}
+}
+
+func TestFishActiveBoostCacheRefreshesSeededTier(t *testing.T) {
+	s, db := seedBaitRuleTest(t)
+	p := store.FishPaint{
+		Loc: "克马羚诺也湖", FishKey: "midori_g", Mode: "global",
+		Weight: 50, Color: "#fff", DeepMinM: 8, Enabled: true,
+	}
+	if err := db.SaveFishPaint(context.Background(), &p, "test"); err != nil {
+		t.Fatal(err)
+	}
+	s.invalidateFishActiveBoosts()
+	boost, rarity, ok := s.fishActiveBoostFor(context.Background(), p.Loc, p.FishKey)
+	if !ok || boost != 12 || rarity != 4 {
+		t.Fatalf("cached default tier boost=%v rarity=%d ok=%v, want 12/4/true", boost, rarity, ok)
 	}
 }
 
