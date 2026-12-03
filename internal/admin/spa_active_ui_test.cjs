@@ -189,7 +189,8 @@ test('active rules page exposes the sonar echo switch',async()=>{
   await context.addInitScript(()=>localStorage.setItem('rf4_admin_token','fixture'));
   const page=await context.newPage(),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
-  const values={bite_gate_enabled:'0',fish_ecology_enabled:'0',fish_weather_enabled:'0',fish_distribution_enabled:'0',fish_bait_rules_enabled:'0',marine_layer_enabled:'0',happy_hour_enabled:'1',sonar_echo:'1'};
+  // 新库没有 sonar_echo 行：前端必须按 RULE_SWITCHES 的默认值显示为开。
+  const values={bite_gate_enabled:'0',fish_ecology_enabled:'0',fish_weather_enabled:'0',fish_distribution_enabled:'0',fish_bait_rules_enabled:'0',marine_layer_enabled:'0',happy_hour_enabled:'1'};
   const writes=[];
   await page.route('**/*',async route=>{
    const url=new URL(route.request().url());
