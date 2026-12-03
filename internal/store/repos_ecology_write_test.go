@@ -69,6 +69,28 @@ func TestReplaceFishPaintLocImportsBoosts(t *testing.T) {
 	}
 }
 
+func TestDeleteFishPaintRemovesBoost(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "paint-delete-boost.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	rows := []FishPaint{{Loc: "lake", FishKey: "carp", Mode: "global", Weight: 4, Color: "#fff", DeepMinM: 8, Enabled: true}}
+	if err := db.ReplaceFishPaintLoc(ctx, "lake", rows, map[string]FishBoost{"carp": {Boost: 9, Source: "admin"}}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteFishPaint(ctx, "lake", "carp"); err != nil {
+		t.Fatal(err)
+	}
+	if _, found := db.FishActiveBoostFor(ctx, "lake", "carp"); found {
+		t.Fatal("deleted fish kept a stale boost row")
+	}
+}
+
 func TestUpdateFishActiveZoneEditRollsBackOnBoostFailure(t *testing.T) {
 	db, err := Open(filepath.Join(t.TempDir(), "active-zone-edit.db"))
 	if err != nil {
