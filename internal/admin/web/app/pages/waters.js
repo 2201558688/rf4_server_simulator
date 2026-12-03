@@ -1,5 +1,6 @@
 // 水域与鱼种：每个水域出哪些鱼、各占多少、咬钩快慢。
-import { zonesEditor } from './zones.js';
+// 鱼群区域（格子版）已屏蔽；活动区/热点区/水域统一在「生态编辑器」里编辑。
+import { paintEditor } from './paint.js';
 import {
   h, api, apiList, post, toast, errText, pageHead, pageTabs, work, ib, h2s, h3s, hint, note, kv, bullets, pill, badge, btn, empty, loading,
   searchBox, debounce, sidePage, confirmDialog, navigate, Form, savebar, render, webURL, fmt, setCrumbTail,
@@ -27,8 +28,10 @@ export default async function waters(params, scope) {
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
   });
   const loc = params[0] || list[0]?.loc;
-  const tab = params[1] === 'zones' ? 'zones' : 'fish';
-  const TABS = [['fish', '鱼种'], ['zones', '鱼群区域']];
+  // 旧链接 /paint、/water 仍可用，当作生态编辑器的初始视图。
+  const tab = params[1] === 'paint' || params[1] === 'water' || params[1] === 'eco' ? 'eco' : 'fish';
+  const initView = params[1] === 'water' ? 'water' : (params[2] === 'water' || params[2] === 'hotspot' ? params[2] : 'activity');
+  const TABS = [['fish', '鱼种'], ['eco', '生态编辑器']];
   setCrumbTail((TABS.find(([k]) => k === tab) || [])[1]);
   const tabsEl = pageTabs(TABS, tab, k => { if (k !== tab) navigate('waters', loc, k); });
   const area = list.find(a => a.loc === loc);
@@ -37,22 +40,24 @@ export default async function waters(params, scope) {
   }, a.loc)));
   if (!area) return [head, work([empty(params[0] ? `水域「${loc}」已失效，请重新选择` : '水域列表为空'), seg, btn('重新读取', render)])];
   const query = encodeURIComponent(loc);
-  const [cfg, zonesData, prefs] = await Promise.all([
+  const [cfg, prefs] = await Promise.all([
     api('/api/fish/config?loc=' + query).catch(() => null),
-    api('/api/fish/zones').catch(() => null),
     tab === 'fish' ? api('/api/bait/prefs?limit=2000&loc=' + query).catch(() => null) : null,
   ]);
   if (!scope.isCurrent() || location.hash !== routeHash) return [];
-  const zones = Array.isArray(zonesData?.zones) ? zonesData.zones.filter(z => z.loc === loc) : null;
   const settingKeys = ['bite_probability', 'bite_delay_fixed', 'bite_delay_scale', 'bite_delay_max', 'bite_delay_lure_max'];
   const validRoster = Array.isArray(cfg?.fish) && cfg.fish.every(f => typeof f?.fish_key === 'string' && f.fish_key.trim() && Number.isFinite(f.weight) && typeof f.enabled === 'boolean');
-  if (cfg?.area !== loc || !validRoster || (tab === 'zones' ? !zones : !settingKeys.every(k => Number.isFinite(cfg.setting?.[k])))) {
+  if (cfg?.area !== loc || !validRoster || (tab === 'fish' && !settingKeys.every(k => Number.isFinite(cfg.setting?.[k])))) {
     return [head, tabsEl, work([h2s(loc), seg, empty('水域配置读取失败', '未取得当前水域的完整配置，不能编辑。'), btn('重试', render)])];
   }
-  if (tab === 'zones') {
+  if (tab === 'eco') {
     const picker = h('select', { class: 'select', 'aria-label': '选择水域', onchange: e => navigate('waters', e.target.value, tab) },
       list.map(a => h('option', { value: a.loc, text: a.loc + (a.map_kind === 'sea' ? '（海图）' : ''), selected: a.loc === loc })));
-    return [head, tabsEl, work([picker, zonesEditor({ area, zones, roster: cfg.fish }, scope)])];
+    return [
+      pageHead('生态编辑器', '在同一张图上切换活动区、热点区与水域：选鱼涂分布、涂聚团热点、标出河海池塘与断头河。'),
+      tabsEl,
+      work([picker, await paintEditor({ area, roster: cfg.fish || [], mode: 'eco', view: initView, scope })]),
+    ];
   }
   const baitByKey = Object.fromEntries((prefs?.rows || []).map(r => [r.fish_key, r]));
   const saved = cfg.fish.filter(f => f.enabled && Number(f.weight) > 0);
@@ -66,11 +71,11 @@ export default async function waters(params, scope) {
       '出现：取消勾选等于这个水域不出这种鱼。',
       '权重：相对值，占比列是换算结果。',
       '爱吃的饵：来自「鱼饵偏好」，这里只读。',
-    ]), hint(zones ? `已划鱼群区域：${zones.length} 个。` : '鱼群区域数量未取得。')),
+    ]), hint('活动区、热点区与水域在「生态编辑器」页统一编辑。')),
   ];
 
   return [
-    pageHead('水域与鱼种', '每个水域出哪些鱼、各占多少；鱼群区域在这里画。'),
+    pageHead('水域与鱼种', '每个水域出哪些鱼、各占多少；生态编辑器负责画活动区、热点区与水域。'),
     tabsEl,
     work([h2s(loc), hint(`${cfg.fish.length} 种鱼 · 仅影响此水域`), seg, !prefs ? hint('鱼饵偏好读取失败，轮换快照未取得。') : null, fishView(cfg, baitByKey, scope)], aside),
   ];
