@@ -160,6 +160,46 @@ func (d *DB) runMigrationTx(ctx context.Context, conn *sql.Conn) error {
 		WHERE name='migrations/00046_fish_hunt.sql'`); err != nil {
 		return fmt.Errorf("兼容大鱼狩猎分支迁移编号: %w", err)
 	}
+	// 生态编辑器分支曾用 00075~00086 登记自己的迁移；上游新增 00075 后
+	// 同号会撞 schema_migrations.version 主键。按旧文件名整段重映射到
+	// 00087~00098，只改登记行、不重放 DDL（旧库表与列已经建好）。
+	if _, err := conn.ExecContext(ctx, `UPDATE schema_migrations
+		SET version=CASE name
+			WHEN 'migrations/00075_fish_paint.sql' THEN 87
+			WHEN 'migrations/00076_brush_weight_preset.sql' THEN 88
+			WHEN 'migrations/00077_fish_active_zone.sql' THEN 89
+			WHEN 'migrations/00078_fish_water_mask.sql' THEN 90
+			WHEN 'migrations/00079_fish_active_zone_manual.sql' THEN 91
+			WHEN 'migrations/00080_fish_paint_group.sql' THEN 92
+			WHEN 'migrations/00081_fish_zone_pins.sql' THEN 93
+			WHEN 'migrations/00082_fish_zone_enabled.sql' THEN 94
+			WHEN 'migrations/00083_fish_global_zone_points.sql' THEN 95
+			WHEN 'migrations/00084_bait_first_tunables.sql' THEN 96
+			WHEN 'migrations/00085_fish_hotspot_cells.sql' THEN 97
+			WHEN 'migrations/00086_fish_active_boost.sql' THEN 98
+		END,
+		name=CASE name
+			WHEN 'migrations/00075_fish_paint.sql' THEN 'migrations/00087_fish_paint.sql'
+			WHEN 'migrations/00076_brush_weight_preset.sql' THEN 'migrations/00088_brush_weight_preset.sql'
+			WHEN 'migrations/00077_fish_active_zone.sql' THEN 'migrations/00089_fish_active_zone.sql'
+			WHEN 'migrations/00078_fish_water_mask.sql' THEN 'migrations/00090_fish_water_mask.sql'
+			WHEN 'migrations/00079_fish_active_zone_manual.sql' THEN 'migrations/00091_fish_active_zone_manual.sql'
+			WHEN 'migrations/00080_fish_paint_group.sql' THEN 'migrations/00092_fish_paint_group.sql'
+			WHEN 'migrations/00081_fish_zone_pins.sql' THEN 'migrations/00093_fish_zone_pins.sql'
+			WHEN 'migrations/00082_fish_zone_enabled.sql' THEN 'migrations/00094_fish_zone_enabled.sql'
+			WHEN 'migrations/00083_fish_global_zone_points.sql' THEN 'migrations/00095_fish_global_zone_points.sql'
+			WHEN 'migrations/00084_bait_first_tunables.sql' THEN 'migrations/00096_bait_first_tunables.sql'
+			WHEN 'migrations/00085_fish_hotspot_cells.sql' THEN 'migrations/00097_fish_hotspot_cells.sql'
+			WHEN 'migrations/00086_fish_active_boost.sql' THEN 'migrations/00098_fish_active_boost.sql'
+		END
+		WHERE name IN ('migrations/00075_fish_paint.sql','migrations/00076_brush_weight_preset.sql',
+			'migrations/00077_fish_active_zone.sql','migrations/00078_fish_water_mask.sql',
+			'migrations/00079_fish_active_zone_manual.sql','migrations/00080_fish_paint_group.sql',
+			'migrations/00081_fish_zone_pins.sql','migrations/00082_fish_zone_enabled.sql',
+			'migrations/00083_fish_global_zone_points.sql','migrations/00084_bait_first_tunables.sql',
+			'migrations/00085_fish_hotspot_cells.sql','migrations/00086_fish_active_boost.sql')`); err != nil {
+		return fmt.Errorf("兼容生态编辑器分支迁移编号: %w", err)
+	}
 	entries, err := fs.Glob(migrationsFS, "migrations/*.sql")
 	if err != nil {
 		return err
@@ -224,6 +264,24 @@ func (d *DB) runMigrationTx(ctx context.Context, conn *sql.Conn) error {
 				if spec.remains != "" {
 					body = []byte(spec.remains)
 				}
+			}
+		}
+		if specs, ok := ecologyColumnMigrations[name]; ok {
+			allPresent := true
+			for _, spec := range specs {
+				for _, col := range spec.columns {
+					var n int
+					if err := conn.QueryRowContext(ctx,
+						fmt.Sprintf(`SELECT COUNT(*) FROM pragma_table_info('%s') WHERE name=?`, spec.table), col).Scan(&n); err != nil {
+						return err
+					}
+					if n == 0 {
+						allPresent = false
+					}
+				}
+			}
+			if allPresent {
+				body = []byte("-- 列已存在，跳过 ALTER，只登记新编号")
 			}
 		}
 		if _, err := conn.ExecContext(ctx, string(body)); err != nil {
@@ -318,6 +376,26 @@ var renumberedColumnMigrations = map[string]struct {
 	"migrations/00067_fish_zone_circle.sql":  {table: "fish_zone", columns: []string{"cx", "cz", "radius"}},
 	"migrations/00068_catch_log_hook.sql":    {table: "catch_log", columns: []string{"hook"}, remains: `CREATE INDEX IF NOT EXISTS idx_catch_log_fish_hook ON catch_log(fish_key, hook);`},
 	"migrations/00069_fish_zone_sea_set.sql": {table: "fish_zone", columns: []string{"sea_zones_json"}},
+}
+
+// ecologyColumnMigrations 列出生态编辑器的 ADD COLUMN 迁移。旧库或残留库可能
+// 已经建过这些列但没登记迁移号，SQLite 的 ALTER TABLE 不支持 IF NOT EXISTS，
+// 列齐全时只登记、不重放 DDL。一条迁移可涉及多张表。
+var ecologyColumnMigrations = map[string][]struct {
+	table   string
+	columns []string
+}{
+	"migrations/00091_fish_active_zone_manual.sql": {{table: "fish_active_zone", columns: []string{"manual"}}},
+	"migrations/00092_fish_paint_group.sql": {
+		{table: "fish_paint", columns: []string{"group_name"}},
+		{table: "fish_active_zone", columns: []string{"side"}},
+	},
+	"migrations/00093_fish_zone_pins.sql": {
+		{table: "fish_paint", columns: []string{"zone_mode", "zone_points_json"}},
+		{table: "fish_active_zone", columns: []string{"centers_json"}},
+	},
+	"migrations/00094_fish_zone_enabled.sql":  {{table: "fish_paint", columns: []string{"zone_enabled"}}},
+	"migrations/00097_fish_hotspot_cells.sql": {{table: "fish_paint", columns: []string{"zone_cells_json"}}},
 }
 
 // catchTackleCatBackfillSQL 是 00055 迁移里除 ALTER TABLE 之外的部分（回填 + 索引）。
