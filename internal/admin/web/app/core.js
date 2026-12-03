@@ -90,6 +90,7 @@ export function setToken(t) {
   token = t || '';
   try { t ? localStorage.setItem('rf4_admin_token', t) : localStorage.removeItem('rf4_admin_token'); } catch (e) {}
   if (!token) { leaveSidePages(true); cleanupPage(); }
+  if (token) document.querySelectorAll('.side-page .side-login').forEach((button) => { button.hidden = true; });
   authListeners.forEach((fn) => fn(!!token));
 }
 export function onAuth(fn) { authListeners.push(fn); }
@@ -339,7 +340,7 @@ export function sidePage({ title, sub, desc, body, actions = [], foot, effect, b
     catch (e) { toast(errText(e), 'bad'); }
     finally { pending = false; if (sidePages.at(-1) === entry) panel.inert = false; }
   }}, a.label));
-  const signin = h('button', {class:'btn ghost',type:'button',hidden:!!getToken(), onclick:() => loginDialog({onDone:() => { signin.hidden = true; }})}, '登录管理后台');
+  const signin = h('button', {class:'btn ghost side-login',type:'button',hidden:!!getToken(), onclick:() => loginDialog({onDone:() => { signin.hidden = true; }})}, '登录管理后台');
   const panel = h('section', {class:'side-page', 'aria-label':title},
     h('header', {class:'side-page-head'}, h('div', {}, h('h2', {text:title}), (sub || desc) ? h('small', {text:sub || desc}) : null),
       signin, closeButton(close, !!parent)),
@@ -355,7 +356,22 @@ export function sidePage({ title, sub, desc, body, actions = [], foot, effect, b
 
 // ---------- 通用片段 ----------
 let heroStats = null;
-export function setHeroStats(s) { heroStats = s || null; }
+function serverHeroCells() {
+  const port = location.port && location.port !== '80' ? location.port : '9500';
+  const s = heroStats || {};
+  return [
+    [fmt(s.sessions), '在线玩家'],
+    [fmt(s.players), '档案'],
+    [fmt(s.tunables), '可调参数'],
+    [String(port), '后台端口'],
+  ];
+}
+export function setHeroStats(s) {
+  heroStats = s || null;
+  const box = document.querySelector('#view .hero-side[data-hero-stats="server"]');
+  if (!box) return;
+  box.replaceChildren(...serverHeroCells().map(([v, u], i) => h('div', { class: i === 0 ? 'k1' : '' }, h('b', { text: v }), h('i', { text: u }))));
+}
 
 // 业务口径数字：页面拿到数据后覆盖 hero 右上那四个数（演示页是 商店数/本店商品/覆盖总数/目录物品）。
 export function setHeroNumbers(list) {
@@ -392,16 +408,10 @@ export function pageHead(title, desc, a3, a4, a5) {
   else if (a3 && a3.nodeType) opts = { actions: a3, facts: a4, nums: a5 };
   else if (Array.isArray(a3)) opts = { facts: a3 };
   else if (a3 && typeof a3 === 'object') opts = a3;
-  const port = location.port && location.port !== '80' ? location.port : '9500';
-  const s = heroStats || {};
-  const cells = Array.isArray(opts.nums) && opts.nums.length
+  const hasCustomNumbers = Array.isArray(opts.nums) && opts.nums.length > 0;
+  const cells = hasCustomNumbers
     ? opts.nums.map(([v, u]) => [String(v), u])
-    : [
-      [fmt(s.sessions), '在线玩家'],
-      [fmt(s.players), '档案'],
-      [fmt(s.tunables), '可调参数'],
-      [String(port), '后台端口'],
-    ];
+    : serverHeroCells();
   const strip = Array.isArray(opts.facts) ? opts.facts : [];
   const route = currentRoute() || 'dashboard';
   return h('div', { class: 'hero', style: { '--hpos': opts.hpos || HPOS[route] || '52% 62%' } },
@@ -411,7 +421,7 @@ export function pageHead(title, desc, a3, a4, a5) {
         h('h1', { id: 'title', text: title }),
         desc ? h('p', { class: 'lede', id: 'lede', text: desc }) : null,
         opts.actions ? h('div', { class: 'hero-acts' }, ...[].concat(opts.actions)) : null),
-      h('div', { class: 'hero-side', 'aria-label': '服务器要点' },
+      h('div', { class: 'hero-side', 'aria-label': '服务器要点', dataset: { heroStats: hasCustomNumbers ? 'custom' : 'server' } },
         ...cells.map(([v, u], i) => h('div', { class: i === 0 ? 'k1' : '' }, h('b', { text: v }), h('i', { text: u })))),
       strip.length ? h('div', { class: 'factbar' },
         h('dl', { class: 'facts' },
