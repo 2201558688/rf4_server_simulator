@@ -95,6 +95,29 @@ func (s *Server) fishActiveBoostFor(ctx context.Context, loc, fishKey string) (b
 			}
 			_ = rows.Close()
 		}
+		// 缺省分档跟随当前画笔基础权重；自定义权重也不需要额外写表。
+		paintRows, paintErr := s.DB.SQL.QueryContext(ctx, `SELECT loc,fish_key,weight FROM fish_paint`)
+		if paintErr == nil {
+			for paintRows.Next() {
+				var loc, fishKey string
+				var weight float64
+				if paintRows.Scan(&loc, &fishKey, &weight) != nil || weight <= 0 {
+					continue
+				}
+				if all[loc] != nil {
+					if _, configured := all[loc][fishKey]; configured {
+						continue
+					}
+				} else {
+					all[loc] = make(map[string]store.FishActiveBoost)
+				}
+				boost, rarity := fishActiveBoostDefault(weight)
+				all[loc][fishKey] = store.FishActiveBoost{
+					Loc: loc, FishKey: fishKey, Boost: boost, RarityClass: rarity,
+				}
+			}
+			_ = paintRows.Close()
+		}
 		s.fishBoostCache = all
 		s.fishBoostAt = time.Now()
 	}
@@ -102,6 +125,17 @@ func (s *Server) fishActiveBoostFor(ctx context.Context, loc, fishKey string) (b
 		return b.Boost, b.RarityClass, true
 	}
 	return 0, 0, false
+}
+
+func fishActiveBoostDefault(weight float64) (boost float64, rarityClass int64) {
+	switch {
+	case weight <= 5:
+		return 3, 1
+	case weight <= 12:
+		return 6, 2
+	default:
+		return 12, 4
+	}
 }
 
 // invalidateFishActiveBoosts 清倍率缓存，供后台单鱼编辑与 reload_tunables 后失效。
