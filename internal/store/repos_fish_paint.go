@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 type FishPaint = paint.FishPaint
 
 type FishPaintCell = paint.FishPaintCell
+
+type FishBoost = paint.FishBoost
 
 const (
 	FishZoneModeRandom = paint.ZoneModeRandom
@@ -161,8 +164,9 @@ func (d *DB) SaveFishPaint(ctx context.Context, p *FishPaint, who string) error 
 }
 
 // ReplaceFishPaintLoc 在一个事务里整图替换画笔配置，供 JSON 导入使用。
-func (d *DB) ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPaint, who string) error {
+func (d *DB) ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPaint, boosts map[string]FishBoost, who string) error {
 	now := float64(time.Now().UnixNano()) / 1e9
+	weights := make(map[string]float64, len(rows))
 	for i := range rows {
 		p := &rows[i]
 		p.Loc = loc
@@ -172,6 +176,7 @@ func (d *DB) ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPai
 		if err := p.Validate(); err != nil {
 			return err
 		}
+		weights[p.FishKey] = float64(p.Weight)
 	}
 
 	tx, err := d.SQL.BeginTx(ctx, nil)
@@ -180,6 +185,9 @@ func (d *DB) ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPai
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `DELETE FROM fish_paint WHERE loc=?`, loc); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM fish_active_boost WHERE loc=?`, loc); err != nil {
 		return err
 	}
 	stmt, err := tx.PrepareContext(ctx,
@@ -195,6 +203,18 @@ func (d *DB) ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPai
 			loc, p.FishKey, p.Mode, p.Weight, p.Color, p.DeepMinM, p.CellsJSON(),
 			boolInt(p.Enabled), now, who, p.Group, boolInt(p.ZoneEnabled),
 			normalizeFishZoneMode(p.ZoneMode), p.PointsJSON(), p.ZoneCellsJSON()); err != nil {
+			return err
+		}
+	}
+	for fishKey, boost := range boosts {
+		if boost.Boost <= 0 {
+			return fmt.Errorf("%s 热点倍率必须大于 0", fishKey)
+		}
+		_, rarityClass := defaultFishActiveBoost(weights[fishKey])
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO fish_active_boost(loc,fish_key,boost,rarity_class,source,updated_ts)
+			 VALUES(?,?,?,?,?,?)`,
+			loc, fishKey, boost.Boost, rarityClass, boost.Source, now); err != nil {
 			return err
 		}
 	}
@@ -252,8 +272,18 @@ func (d *DB) DeleteFishPaint(ctx context.Context, loc, fishKey string) error {
 
 // ClearFishPaintLoc 清空整张地图的画笔配置（后台「清空此图」用）。
 func (d *DB) ClearFishPaintLoc(ctx context.Context, loc string) error {
-	_, err := d.SQL.ExecContext(ctx, `DELETE FROM fish_paint WHERE loc=?`, loc)
-	return err
+	tx, err := d.SQL.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM fish_paint WHERE loc=?`, loc); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM fish_active_boost WHERE loc=?`, loc); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // FishPaintGroupFor 返回一条鱼当前所属分组；未配置或空组返回空串。
@@ -312,10 +342,18 @@ func (d *DB) SetFishPaintZoneConfigForKeys(ctx context.Context, loc string, keys
 	}
 	defer tx.Rollback()
 	for _, key := range keys {
-		if _, err := tx.ExecContext(ctx,
+		res, err := tx.ExecContext(ctx,
 			`UPDATE fish_paint SET zone_mode=?,zone_points_json=? WHERE loc=? AND fish_key=?`,
-			mode, raw, loc, key); err != nil {
+			mode, raw, loc, key)
+		if err != nil {
 			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return fmt.Errorf("活跃区配置目标 %s 不存在或已被删除", key)
 		}
 	}
 	return tx.Commit()

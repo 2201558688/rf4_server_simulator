@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 )
 
 // FishActiveBoost 是一条 (水域,鱼种) 的活跃倍率配置：按权重稀有度分档，
@@ -42,19 +43,18 @@ func (d *DB) FishActiveBoostInfoFor(ctx context.Context, loc, fishKey string) (b
 		`SELECT boost,rarity_class,source FROM fish_active_boost WHERE loc=? AND fish_key=?`, loc, fishKey).
 		Scan(&boost, &rarityClass, &source)
 	if err == nil {
+		if strings.HasPrefix(source, "fish_config_all") {
+			if weight, ok := d.fishWeightForBoost(ctx, loc, fishKey); ok {
+				boost, rarityClass = defaultFishActiveBoost(weight)
+			}
+		}
 		return boost, rarityClass, source, true
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, 0, "", false
 	}
-	var weight float64
-	err = d.SQL.QueryRowContext(ctx,
-		`SELECT CAST(weight AS REAL) FROM fish_paint WHERE loc=? AND fish_key=?`, loc, fishKey).Scan(&weight)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = d.SQL.QueryRowContext(ctx,
-			`SELECT weight FROM brush_weight_preset WHERE loc=? AND fish_key=?`, loc, fishKey).Scan(&weight)
-	}
-	if err != nil || weight <= 0 {
+	weight, ok := d.fishWeightForBoost(ctx, loc, fishKey)
+	if !ok {
 		return 0, 0, "", false
 	}
 	boost, rarityClass = defaultFishActiveBoost(weight)
@@ -83,13 +83,33 @@ func (d *DB) FishActiveBoostFor(ctx context.Context, loc, fishKey string) (float
 // 生态化热点区里倍率是聚团强度，后台画笔页逐鱼手改时调用：既有行保留分档，
 // 缺失行按默认分档 4 落库。避免手改倍率把稀有度分档冲成错误值。
 func (d *DB) UpdateFishActiveBoostValue(ctx context.Context, loc, fishKey string, boost float64, source string) error {
+	rarityClass := int64(4)
+	if _, rarity, _, found := d.FishActiveBoostInfoFor(ctx, loc, fishKey); found {
+		rarityClass = rarity
+	}
 	_, err := d.SQL.ExecContext(ctx,
 		`INSERT INTO fish_active_boost(loc,fish_key,boost,rarity_class,source,updated_ts)
-		 VALUES(?,?,?,COALESCE((SELECT rarity_class FROM fish_active_boost WHERE loc=? AND fish_key=?),4),?,strftime('%s','now'))
+		 VALUES(?,?,?,?,?,strftime('%s','now'))
 		 ON CONFLICT(loc,fish_key) DO UPDATE SET
-		   boost=excluded.boost, source=excluded.source, updated_ts=excluded.updated_ts`,
-		loc, fishKey, boost, loc, fishKey, source)
+		   boost=excluded.boost,
+		   rarity_class=CASE
+		       WHEN fish_active_boost.source LIKE 'fish_config_all%' THEN excluded.rarity_class
+		       ELSE fish_active_boost.rarity_class
+		   END,
+		   source=excluded.source, updated_ts=excluded.updated_ts`,
+		loc, fishKey, boost, rarityClass, source)
 	return err
+}
+
+func (d *DB) fishWeightForBoost(ctx context.Context, loc, fishKey string) (float64, bool) {
+	var weight float64
+	err := d.SQL.QueryRowContext(ctx,
+		`SELECT CAST(weight AS REAL) FROM fish_paint WHERE loc=? AND fish_key=?`, loc, fishKey).Scan(&weight)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = d.SQL.QueryRowContext(ctx,
+			`SELECT weight FROM brush_weight_preset WHERE loc=? AND fish_key=?`, loc, fishKey).Scan(&weight)
+	}
+	return weight, err == nil && weight > 0
 }
 
 func defaultFishActiveBoost(weight float64) (boost float64, rarityClass int64) {
