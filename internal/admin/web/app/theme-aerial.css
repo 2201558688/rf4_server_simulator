@@ -4208,6 +4208,12 @@ body{--side-page-width:clamp(26rem,40vw,44rem);
   display:flex;flex-direction:column;overflow:hidden;background:var(--paper);color:var(--ink);border-inline-start:1px solid var(--line);
   transform:translateX(100%);transition:transform var(--side-exit-duration) var(--side-exit-easing)}
 .side-page.is-open{transform:translateX(0);transition-duration:var(--side-enter-duration);transition-timing-function:var(--side-enter-easing)}
+
+/* 等待服务器确认的破坏性操作：禁用期间显示旋转指示，避免只剩灰按钮看不出在等。 */
+#app .btn.is-loading::before{content:'';width:12px;height:12px;flex:none;border:2px solid currentColor;
+  border-right-color:transparent;border-radius:50%;animation:rf4-btn-spin .7s linear infinite}
+#app .btn.is-loading svg{display:none}
+@keyframes rf4-btn-spin{to{transform:rotate(360deg)}}
 .side-page[hidden]{display:none}
 .side-page-head,.side-page-foot{flex:none;display:flex;align-items:center;gap:12px;padding:14px 20px;background:var(--raise)}
 .side-page-head{justify-content:space-between;border-bottom:1px solid var(--line)}

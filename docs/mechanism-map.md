@@ -60,7 +60,7 @@
 6. **唯一入站接缝是 `(*Server).dispatchRequest`**：幂等在分发层统一实现，不在各 handler 里。新增机制要假设自己可能被回执短路或重放保护挡住。
 7. **共享状态集中在 `Server` 单结构体**（会话表 + 各类 TTL 缓存 + 多个互斥锁），`NewServer` 是唯一构造点，测试也走它；这是测试最大的隐式耦合面。
 8. **`tunables` 是运维与玩法之间唯一的热更通道**：管理端写、store 存、gameserver 带 TTL 读。要验证热更不要起整套进程，直接打 `(*DB).TunableSet`。
-9. **管理的两条边界**：`admin` 只持 `*store.DB`，与 gameserver 无直接调用（踢人/封禁经 DB 指令队列，gameserver 轮询执行）。
+9. **管理的两条边界**：`admin` 只持 `*store.DB`，与 gameserver 无直接调用（踢人/封禁/删除档案经 DB 指令队列，gameserver 轮询执行）。
 10. **不存在名为"装配指纹"的实现**：一致性靠 f5 投影单向重建（`reconcileRigProjection` / `BackfillRigProjections`）+ `rigCompKey(category, ordinal)` 二维键。搜索 `fingerprint` 找不到东西是正常的。
 
 ## 维护
