@@ -425,6 +425,114 @@ func TestEffectiveShopShelfUsesGlobalTierAsRealMax(t *testing.T) {
 	}
 }
 
+// newShelfOnlyBoxDB 在基础夹具上补一组「本店货架价与全局价目分歧」的箱装 SKU：
+// 同一 100 箱档，本店货架 12000、全局价目 10000。真库多店箱价恒等
+// （shelfOnly=0、shelfDiffers=0），构造不出这种差异，只能显式造。
+// 用来区分覆盖价可信性判断里 realMax / realTotals 的「货架来源」两条分支：
+// 这两条分支是防御性冗余，缺了不影响真库出价，但必须有用例单独锁住。
+func newShelfOnlyBoxDB(t *testing.T) *DB {
+	t.Helper()
+	db := newBoxPriceTestDB(t)
+	if _, err := db.SQL.Exec(`
+		INSERT INTO item_def(numeric_id,item_id,category,kind,brand,attrs_json) VALUES
+			(900071,'box_so_10',55,'nature','','{}'),
+			(900072,'box_so_20',55,'nature','','{}'),
+			(900073,'box_so_50',55,'nature','','{}'),
+			(900074,'box_so_100',55,'nature','','{}');
+		INSERT INTO item_catalog(item_id,name,kind) VALUES
+			('box_so_10','','container'),
+			('box_so_20','','container'),
+			('box_so_50','','container'),
+			('box_so_100','','container');
+		-- 100 箱：全局价目 10000，本店货架 12000。两边分歧，boxTiers 本店优先。
+		INSERT INTO item_price(item_id,silver,gold,stock) VALUES
+			('box_so_100',10000,0,0);
+		INSERT INTO shop_item(store_id,item_id,silver,gold,stock) VALUES
+			('t1','box_so_10',1000,0,100),
+			('t1','box_so_100',12000,0,100);`); err != nil {
+		t.Fatalf("准备货架分歧夹具失败: %v", err)
+	}
+	return db
+}
+
+// TestEffectiveShopShelfUsesShelfTierAsRealMax 覆盖 realMax 的货架来源：同一
+// 100 箱档本店货架 12000、全局价目 10000，覆盖价 11000 介于两者之间。真实的
+// 最大档上界只能由本店货架提供，覆盖值必须被接受并入档位，50 箱按 20→100
+// 插值为 11375；若 realMax 漏掉货架来源（退回全局 10000），覆盖值会被判
+// 「超过真实最大档」拒绝，50 箱退回 10→100 的 5889。
+func TestEffectiveShopShelfUsesShelfTierAsRealMax(t *testing.T) {
+	db := newShelfOnlyBoxDB(t)
+	ctx := context.Background()
+	if _, err := db.SQL.Exec(`
+		INSERT INTO shop_item_override(store_id,item_id,silver) VALUES
+			('t1','box_so_20',11000);`); err != nil {
+		t.Fatalf("准备覆盖价失败: %v", err)
+	}
+	shelf, err := db.effectiveShopShelf(ctx, "t1")
+	if err != nil {
+		t.Fatalf("解析生效货架失败: %v", err)
+	}
+	price := func(rows []*ShopPrice, id string) int64 {
+		t.Helper()
+		for _, p := range rows {
+			if p.ItemID == id {
+				return p.Silver
+			}
+		}
+		t.Fatalf("货架里没有 %s", id)
+		return 0
+	}
+
+	if got := price(shelf.Effective, "box_so_20"); got != 11000 {
+		t.Fatalf("覆盖值应原样生效：20 箱应为 11000，实得 %d", got)
+	}
+	if got := price(shelf.Effective, "box_so_50"); got != 11375 {
+		t.Fatalf("50 箱应按货架上界接受 20 箱覆盖档插值为 11375，实得 %d", got)
+	}
+	if got := price(shelf.Effective, "box_so_100"); got != 12000 {
+		t.Fatalf("本店 100 箱真实价不应被改写，实得 %d", got)
+	}
+}
+
+// TestEffectiveShopShelfKeepsShelfTierWhenOverrideTiesIt 覆盖 realTotals 的货架
+// 来源：覆盖价 20 箱 12000 与本店 100 箱真实档同价，但全局价目（10000）没有这个
+// 总价。若 realTotals 漏掉货架来源，覆盖值会被并入档位；boxTiers 按「总价必须
+// 递增」去重时会把真实 100 箱档剔掉，50 箱按 20 箱档外推成 30000。正确时应跳过
+// 同价覆盖值，50 箱按 10→100 插值为 5889。
+func TestEffectiveShopShelfKeepsShelfTierWhenOverrideTiesIt(t *testing.T) {
+	db := newShelfOnlyBoxDB(t)
+	ctx := context.Background()
+	if _, err := db.SQL.Exec(`
+		INSERT INTO shop_item_override(store_id,item_id,silver) VALUES
+			('t1','box_so_20',12000);`); err != nil {
+		t.Fatalf("准备覆盖价失败: %v", err)
+	}
+	shelf, err := db.effectiveShopShelf(ctx, "t1")
+	if err != nil {
+		t.Fatalf("解析生效货架失败: %v", err)
+	}
+	price := func(rows []*ShopPrice, id string) int64 {
+		t.Helper()
+		for _, p := range rows {
+			if p.ItemID == id {
+				return p.Silver
+			}
+		}
+		t.Fatalf("货架里没有 %s", id)
+		return 0
+	}
+
+	if got := price(shelf.Effective, "box_so_20"); got != 12000 {
+		t.Fatalf("覆盖值应原样生效：20 箱应为 12000，实得 %d", got)
+	}
+	if got := price(shelf.Effective, "box_so_50"); got != 5889 {
+		t.Fatalf("与本店真实档同价的覆盖值不应参与外推：50 箱应为 5889，实得 %d", got)
+	}
+	if got := price(shelf.Effective, "box_so_100"); got != 12000 {
+		t.Fatalf("本店 100 箱真实价不应被覆盖值挤掉，实得 %d", got)
+	}
+}
+
 // TestBoxSkuSilverInterpolatesAndExtrapolates 覆盖相邻档插值、超出两端的外推，
 // 以及"更大箱"上界：比最大已知箱更大时必须外推，不能压成最大箱价 −1。
 func TestBoxSkuSilverInterpolatesAndExtrapolates(t *testing.T) {

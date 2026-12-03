@@ -71,6 +71,8 @@ Status: done
 - `TestEffectiveShopShelfKeepsRealTierWhenOverrideTiesIt`：20 箱覆盖价恰好等于真实 100 箱总价（10000）时，覆盖值不并入档位、保留真实档；50 箱仍为 5000（不是 25000），100 箱真实价不变。
 - `TestEffectiveShopShelfKeepsGlobalTierWhenOverrideTiesIt`：100 箱真价只登记在全局价目（`item_price`）、本店货架没有该档时，20 箱覆盖价 10000 与全局档同价；覆盖值同样不并入档位，50 箱仍为 5000（不是 25000），全局 100 箱真实价不变。
 - `TestEffectiveShopShelfUsesGlobalTierAsRealMax`：同一全局独有档位同时决定「真实最大档」上界；20 箱覆盖价 5000 介于本店 10 箱（1000）与全局 100 箱（10000）之间，必须并入档位，50 箱按 20→100 插值为 6875（若全局档不参与上界，覆盖值会被误拒，50 箱退回 5000）。
+- `TestEffectiveShopShelfUsesShelfTierAsRealMax`：`newShelfOnlyBoxDB` 造「本店货架 100 箱 12000 / 全局价目 100 箱 10000」的分歧（真库多店箱价恒等，构造不出），20 箱覆盖价 11000 介于两者之间；真实上界只能由货架来源提供，覆盖值必须并入，50 箱按 20→100 插值为 11375。删掉货架来源的 `realMax` 更新后，仅此用例变红（50 箱退回 5889）。
+- `TestEffectiveShopShelfKeepsShelfTierWhenOverrideTiesIt`：同一分歧夹具下，20 箱覆盖价 12000 与本店 100 箱真实档同价、但不等于任何全局档；覆盖值必须跳过，50 箱按 10→100 插值为 5889。删掉货架来源的 `realTotals[silver] = true` 后，仅此用例变红（真实 100 箱档被去重剔掉，50 箱外推成 30000）。两次变异下另一条用例均 PASS——货架来源两条分支各自独立锁住。
 - 其余覆盖：相邻档插值/两端外推（100 箱 = 46550，不是 23274）、异常档位跳过（100 箱 9980 不参与）、无箱价整组等比折算、单件价 × 箱数、退化数据下的上界钳位、`splitBoxSKU` 边界。
 - 真库复核（`data/rf4server.db` 副本，52 店）：生成行总价倒挂 0；每箱单价倒挂 0 对；跨档套利 0 对；真实价漂移 0 行。残留 20 对总价倒挂全部是官方静态数据里的真实价（worm 100 箱 9980 < 20/50 箱），本 PR 不改真实价。
 - 回归：`go build ./...`、`go vet ./...`、`go test ./...` 全绿。
