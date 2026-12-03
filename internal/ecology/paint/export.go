@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -30,11 +31,12 @@ const (
 // 自身的视觉证据点位）；global_zone / active_zones 是 v1 老格式的兼容字段，
 // 导出时不再写入，导入时读取但忽略，不再写回任何快照或通用点位。
 type FishBundle struct {
-	Format     string      `json:"format"`
-	Version    int         `json:"version"`
-	Loc        string      `json:"loc"`
-	ExportedAt string      `json:"exported_at"`
-	Rows       []FishPaint `json:"rows"`
+	Format     string               `json:"format"`
+	Version    int                  `json:"version"`
+	Loc        string               `json:"loc"`
+	ExportedAt string               `json:"exported_at"`
+	Rows       []FishPaint          `json:"rows"`
+	Boosts     map[string]FishBoost `json:"boosts,omitempty"`
 	// 兼容旧文件：这些字段只用于读入时容忍，不参与导出与写回。
 	GlobalZone  *GlobalZonePoints `json:"global_zone,omitempty"`
 	ActiveZones []FishActiveZone  `json:"active_zones,omitempty"`
@@ -147,6 +149,13 @@ func (sv *Service) ExportFishBundle(ctx context.Context, loc string) (map[string
 		Loc:        loc,
 		ExportedAt: time.Now().Format(time.RFC3339),
 		Rows:       rows,
+		Boosts:     map[string]FishBoost{},
+	}
+	for _, p := range rows {
+		boost, source, ok := sv.Deps.FishBoostFor(ctx, loc, p.FishKey)
+		if ok && boost > 0 && !math.IsNaN(boost) && !math.IsInf(boost, 0) {
+			bundle.Boosts[p.FishKey] = FishBoost{Boost: boost, Source: source}
+		}
 	}
 	root, err := bundleRootDir()
 	if err != nil {
@@ -252,9 +261,17 @@ func (sv *Service) ImportFishBundle(ctx context.Context, b *FishBundle, loc, act
 			return nil, bad("未知鱼种: " + p.FishKey)
 		}
 	}
+	for fishKey, boost := range b.Boosts {
+		if !seen[fishKey] {
+			return nil, bad("热点倍率包含未导入鱼种: " + fishKey)
+		}
+		if boost.Boost <= 0 || math.IsNaN(boost.Boost) || math.IsInf(boost.Boost, 0) {
+			return nil, bad(fishKey + " 热点倍率必须是大于 0 的有限数值")
+		}
+	}
 
 	// 整图替换必须由数据层在一个事务中完成；失败时保留导入前的配置。
-	if err := sv.Deps.ReplaceFishPaintLoc(ctx, loc, b.Rows, actor); err != nil {
+	if err := sv.Deps.ReplaceFishPaintLoc(ctx, loc, b.Rows, b.Boosts, actor); err != nil {
 		return nil, failed(err)
 	}
 	// v1 老文件可能带 global_zone / active_zones：生态化后两者都已废弃，

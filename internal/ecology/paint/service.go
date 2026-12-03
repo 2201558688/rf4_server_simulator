@@ -32,7 +32,7 @@ type Deps interface {
 	FishPaintPresets(ctx context.Context, loc string) map[string]int
 	FishExists(ctx context.Context, fishKey string) (bool, error)
 	SaveFishPaint(ctx context.Context, p *FishPaint, by string) error
-	ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPaint, by string) error
+	ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPaint, boosts map[string]FishBoost, by string) error
 	DeleteFishPaint(ctx context.Context, loc, fishKey string) error
 	ClearFishPaintLoc(ctx context.Context, loc string) error
 	FishPaintGroupFor(ctx context.Context, loc, fishKey string) string
@@ -229,13 +229,20 @@ func (sv *Service) validateHotspotWater(ctx context.Context, p *FishPaint) error
 		return failed(err)
 	}
 	valid := make(map[[2]int]struct{}, len(cells))
+	paintedWater := false
 	for _, cell := range cells {
 		if cell.Depth > 0 {
+			paintedWater = true
+		}
+		if cell.Depth > 0 && (p.Mode != "deep" || float64(cell.Depth) >= p.DeepMinM) {
 			valid[[2]int{cell.GX, cell.GZ}] = struct{}{}
 		}
 	}
-	if len(valid) == 0 {
+	if !paintedWater {
 		return nil // No painted water means the whole map is treated as water.
+	}
+	if len(valid) == 0 {
+		return bad("深水鱼热点阈值范围内没有已涂水域")
 	}
 	for _, cell := range p.ZoneCells {
 		if _, ok := valid[cell]; !ok {
