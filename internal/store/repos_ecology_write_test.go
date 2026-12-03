@@ -77,6 +77,44 @@ func TestUpdateFishActiveZoneEditRollsBackOnBoostFailure(t *testing.T) {
 	}
 }
 
+func TestSetFishPaintZoneConfigForKeysIsAtomic(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "zone-config-atomic.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, key := range []string{"good", "bad"} {
+		p := FishPaint{Loc: "lake", FishKey: key, Mode: "area", Weight: 10, Color: "#fff",
+			DeepMinM: 8, Enabled: true, Cells: [][3]int{{0, 0, 10}}, ZoneMode: "random"}
+		if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.SQL.Exec(`
+		CREATE TRIGGER reject_zone_config
+		BEFORE UPDATE ON fish_paint
+		WHEN NEW.fish_key='bad'
+		BEGIN SELECT RAISE(ABORT,'zone config failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetFishPaintZoneConfigForKeys(ctx, "lake", []string{"good", "bad"}, "fixed", [][2]int{{1, 1}}); err == nil {
+		t.Fatal("group config update should fail")
+	}
+	var mode string
+	if err := db.SQL.QueryRowContext(ctx,
+		`SELECT zone_mode FROM fish_paint WHERE loc='lake' AND fish_key='good'`,
+	).Scan(&mode); err != nil {
+		t.Fatal(err)
+	}
+	if mode != "random" {
+		t.Fatalf("failed group update leaked partial mode: %q", mode)
+	}
+}
+
 func TestEcologyColumnMigrationsHandlePartialColumns(t *testing.T) {
 	db := openCatchHistoryDBAtVersion(t, 90)
 	if _, err := db.SQL.Exec(`ALTER TABLE fish_paint ADD COLUMN group_name TEXT NOT NULL DEFAULT ''`); err != nil {
