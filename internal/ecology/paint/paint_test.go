@@ -254,19 +254,35 @@ func TestWebFS(t *testing.T) {
 
 // zoneConfigDeps 只记录 SaveZoneConfig 会用到的调用，其余接口给空实现。
 type zoneConfigDeps struct {
-	configs []ZoneConfigItem
-	queues  []string
-	audits  []string
+	configs      []ZoneConfigItem
+	queues       []string
+	audits       []string
+	water        []WaterCell
+	replacedRows []FishPaint
+	saveCalls    int
+	clearCalls   int
+	replaceCalls int
 }
 
 func (d *zoneConfigDeps) ListFishPaint(context.Context, string) ([]FishPaint, error) { return nil, nil }
 func (d *zoneConfigDeps) FishPaintWeightLimit(context.Context, string) int           { return 100 }
 func (d *zoneConfigDeps) FishPaintPresets(context.Context, string) map[string]int    { return nil }
 func (d *zoneConfigDeps) FishExists(context.Context, string) (bool, error)           { return true, nil }
-func (d *zoneConfigDeps) SaveFishPaint(context.Context, *FishPaint, string) error    { return nil }
-func (d *zoneConfigDeps) DeleteFishPaint(context.Context, string, string) error      { return nil }
-func (d *zoneConfigDeps) ClearFishPaintLoc(context.Context, string) error            { return nil }
-func (d *zoneConfigDeps) FishPaintGroupFor(context.Context, string, string) string   { return "" }
+func (d *zoneConfigDeps) SaveFishPaint(context.Context, *FishPaint, string) error {
+	d.saveCalls++
+	return nil
+}
+func (d *zoneConfigDeps) ReplaceFishPaintLoc(_ context.Context, _ string, rows []FishPaint, _ string) error {
+	d.replaceCalls++
+	d.replacedRows = append([]FishPaint(nil), rows...)
+	return nil
+}
+func (d *zoneConfigDeps) DeleteFishPaint(context.Context, string, string) error { return nil }
+func (d *zoneConfigDeps) ClearFishPaintLoc(context.Context, string) error {
+	d.clearCalls++
+	return nil
+}
+func (d *zoneConfigDeps) FishPaintGroupFor(context.Context, string, string) string { return "" }
 func (d *zoneConfigDeps) FishPaintGroupKeys(context.Context, string, string, string) ([]string, error) {
 	return nil, nil
 }
@@ -287,7 +303,7 @@ func (d *zoneConfigDeps) SaveGlobalZonePoints(context.Context, *GlobalZonePoints
 }
 func (d *zoneConfigDeps) ClearGlobalZonePoints(context.Context, string) error { return nil }
 func (d *zoneConfigDeps) ListFishWaterCells(context.Context, string) ([]WaterCell, error) {
-	return nil, nil
+	return append([]WaterCell(nil), d.water...), nil
 }
 func (d *zoneConfigDeps) ReplaceFishWaterCells(context.Context, string, []WaterCell) error {
 	return nil
@@ -353,5 +369,20 @@ func TestSaveZoneConfigImmediate(t *testing.T) {
 		{FishKey: "carp", ZoneMode: "fixed", ZonePoints: [][2]int{{1, 1}}},
 	}, "test"); err == nil || len(d2.configs) != 0 {
 		t.Fatalf("fixed mode with 1 point must be rejected, configs=%+v err=%v", d2.configs, err)
+	}
+}
+
+func TestSavePaintRejectsGlobalHotspotOutsideWater(t *testing.T) {
+	d := &zoneConfigDeps{water: []WaterCell{{GX: 1, GZ: 1, Kind: "river", Depth: 20}}}
+	sv := NewService(d)
+	p := &FishPaint{
+		Loc: "琥珀湖", FishKey: "carp", Mode: "global", Weight: 20, Color: "#fff",
+		DeepMinM: 8, ZoneEnabled: true, ZoneCells: [][2]int{{9, 9}},
+	}
+	if err := sv.SavePaint(context.Background(), p, "test"); err == nil || !strings.Contains(err.Error(), "不在水域") {
+		t.Fatalf("SavePaint error=%v, want water validation", err)
+	}
+	if d.saveCalls != 0 {
+		t.Fatalf("invalid hotspot reached SaveFishPaint: calls=%d", d.saveCalls)
 	}
 }
