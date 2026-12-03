@@ -133,6 +133,24 @@ func TestFishActiveBoostDefaultsSeeded(t *testing.T) {
 		    OR (p.weight>12 AND (b.boost<>12 OR b.rarity_class<>4))`, 0)
 }
 
+func TestBaitFirstRollDefaultsOff(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "bait-first-default.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	var value string
+	if err := db.SQL.QueryRow(`SELECT value FROM tunables WHERE key='bait_first_roll_enabled'`).Scan(&value); err != nil {
+		t.Fatal(err)
+	}
+	if value != "0" {
+		t.Fatalf("bait_first_roll_enabled=%q, want 0", value)
+	}
+}
+
 func TestFishActiveBoostFallsBackToCurrentPaintWeight(t *testing.T) {
 	db, err := Open(filepath.Join(t.TempDir(), "boost-fallback.db"))
 	if err != nil {
