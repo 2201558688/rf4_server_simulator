@@ -14,6 +14,15 @@ const { chromium } = require('playwright');
 const webRoot = path.join(__dirname, 'web');
 const read = (p) => fs.readFileSync(path.join(webRoot, p), 'utf8');
 
+// 浏览器用例跑的是生产注入脚本，不在测试里另抄一份：
+// 从 langSwitchScript() 的 Go 源码里取出 <script> 内容，后续改脚本会一起生效。
+function productionLangSwitchScript() {
+  const src = fs.readFileSync(path.join(__dirname, 'lang_page.go'), 'utf8');
+  const m = src.match(/func langSwitchScript\(\) string \{\s*return `([\s\S]*?)`\s*\}/);
+  assert.ok(m, 'lang_page.go 里找不到 langSwitchScript 的生产脚本');
+  return m[1];
+}
+
 // locales.data.js 是 ESM（export const ...），这里去掉 export 关键字后在本地求值。
 function loadDict() {
   const src = read('app/locales.data.js').replace(/^export const /gm, 'const ');
@@ -224,7 +233,7 @@ function shellFor(lang) {
     .replace('<title>RF4 管理后台</title>', `<title>${spec.title}</title>`)
     .replace('<script type="module" src="app/main.js"></script>',
       `<script>window.__LANG__="${lang}";</script>\n<script type="module" src="app/main.js"></script>`)
-    .replace('<body>', `<body>\n${langSwitch(lang)}`);
+    .replace('<body>', `<body>\n${productionLangSwitchScript()}\n${langSwitch(lang)}`);
 }
 
 async function openDashboard(browser, lang) {
@@ -323,6 +332,48 @@ test('zh / en / ru / ja / fr 总览的刷新按钮都能真实点击', async () 
       const { context, page, errors } = await openDashboard(browser, lang);
       await page.locator('#reload').click({ timeout: 3000 });
       assert.deepEqual(errors, [], `${lang} 点击刷新时出现页面错误`);
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+// 键盘回归：<details>/<summary> 用 Enter/Space 展开，脚本把焦点带到当前语言项；
+// Esc 收起后必须把焦点还给按钮，否则键盘用户会掉回 body 丢失位置。
+// 菜单命中测试同时锁住 CSS 定位与 z-index：展开后的入口不能被正文盖住。
+test('五语下拉菜单可键盘开合并由 Esc 回到按钮', async () => {
+  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
+  try {
+    for (const lang of ['zh', 'en', 'ru', 'ja', 'fr']) {
+      const { context, page, errors } = await openDashboard(browser, lang);
+      const details = page.locator('#lang-switch details.ls');
+      const summary = page.locator('#lang-switch summary.ls-btn');
+
+      await summary.focus();
+      await page.keyboard.press('Enter');
+      assert.equal(await details.evaluate((e) => e.open), true, `${lang} Enter 未展开菜单`);
+      await page.waitForFunction(() => document.activeElement?.classList.contains('ls-item'));
+      assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('ls-item')), true,
+        `${lang} 展开后焦点未落到当前语言项`);
+
+      await page.keyboard.press('Escape');
+      assert.equal(await details.evaluate((e) => e.open), false, `${lang} Esc 未收起菜单`);
+      await page.waitForFunction(() => document.activeElement?.matches('#lang-switch summary.ls-btn'));
+      assert.equal(await page.evaluate(() => document.activeElement?.matches('#lang-switch summary.ls-btn')), true,
+        `${lang} Esc 后焦点未回到语言按钮`);
+
+      await page.keyboard.press('Space');
+      assert.equal(await details.evaluate((e) => e.open), true, `${lang} Space 未展开菜单`);
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => document.activeElement?.matches('#lang-switch summary.ls-btn'));
+      assert.equal(await page.evaluate(() => document.activeElement?.matches('#lang-switch summary.ls-btn')), true,
+        `${lang} Space 展开后 Esc 焦点未回到语言按钮`);
+
+      // Playwright 的 click 会做真实命中检测：菜单若被正文盖住会在这里超时。
+      await page.keyboard.press('Enter');
+      await page.locator('#lang-switch .ls-item').first().click({ timeout: 3000 });
+      assert.deepEqual(errors, [], `${lang} 键盘操作时出现页面错误`);
       await context.close();
     }
   } finally {

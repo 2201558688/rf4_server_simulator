@@ -92,9 +92,11 @@ var cjkRE = regexp.MustCompile(`[\x{3000}-\x{303f}\x{3400}-\x{4dbf}\x{4e00}-\x{9
 var simplifiedRE = regexp.MustCompile(`[\x{9875}\x{8bbe}\x{5f00}\x{8fd9}\x{65f6}\x{540e}\x{53d1}\x{7ecf}\x{8bf4}\x{5bf9}\x{95ee}\x{9898}\x{8fd8}\x{95e8}\x{8f66}\x{957f}\x{89c1}\x{8fb9}\x{53d8}\x{5355}\x{663e}\x{7ebf}\x{7f51}\x{5173}\x{9009}\x{7f16}\x{8bfb}\x{5e93}\x{8ba4}\x{8bc1}\x{6743}\x{5f55}\x{5ba1}\x{7b7e}\x{56fe}\x{9c7c}\x{635e}\x{6302}\x{7f57}\x{8f6f}\x{952e}\x{76d8}\x{52a1}\x{5458}\x{5e94}\x{6001}\x{8bd5}\x{9a8c}\x{68c0}\x{4f20}\x{7f13}\x{51b2}\x{8282}\x{7eaa}\x{5f55}\x{8f93}]+`)
 
 // 切换控件现在是「国旗 + 本语言名」的收起按钮 + 展开菜单，判据随之分成两半：
-//   按钮块 = 用户此刻看到的这门语言，en / ru 页零 CJK、ja 页零简体字形；
-//   菜单块 = 语言清单，按「各语言用自己的话写」的规矩出现 简体中文 / English /
-//            Русский / 日本語 / Français，所以菜单里有中文是设计，不是漏翻。
+//
+//	按钮块 = 用户此刻看到的这门语言，en / ru 页零 CJK、ja 页零简体字形；
+//	菜单块 = 语言清单，按「各语言用自己的话写」的规矩出现 简体中文 / English /
+//	         Русский / 日本語 / Français，所以菜单里有中文是设计，不是漏翻。
+//
 // 两件事分开断言，才不会为了过测试把菜单也压成一种语言。
 func buttonBlock(t *testing.T, nav string) string {
 	t.Helper()
@@ -112,9 +114,19 @@ func buttonBlock(t *testing.T, nav string) string {
 // 菜单必须同时给出全部语言入口，且当前语言被标成选中。
 func assertMenuHasAllLangs(t *testing.T, nav, cur string) {
 	t.Helper()
-	for _, code := range []string{"zh", "en", "ru", "ja", "fr"} {
+	for _, spec := range []struct{ code, native string }{
+		{"zh", "简体中文"},
+		{"en", "English"},
+		{"ru", "Русский"},
+		{"ja", "日本語"},
+		{"fr", "Français"},
+	} {
+		code := spec.code
 		if !strings.Contains(nav, `href="?lang=`+code+`"`) {
 			t.Fatalf("切换菜单缺少 %s 入口：%s", code, nav)
+		}
+		if !strings.Contains(nav, `>`+spec.native+`</span>`) {
+			t.Fatalf("切换菜单缺少 %s 自称 %q：%s", code, spec.native, nav)
 		}
 	}
 	if !strings.Contains(nav, `aria-checked="true" data-lang="`+cur+`"`) {
@@ -187,7 +199,10 @@ func TestLangSwitchHTML(t *testing.T) {
 // 脚本没跑或算错都会把菜单丢到视口外，这条断言防止有人把它加回来。
 func TestLangSwitchScript(t *testing.T) {
 	s := langSwitchScript()
-	for _, want := range []string{"#lang-switch details.ls", "Escape", "aria-checked", "addEventListener"} {
+	for _, want := range []string{
+		"#lang-switch details.ls", "Escape", "aria-checked", "addEventListener",
+		"restoreFocus", "close(true)", "querySelector('summary')",
+	} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("行为脚本缺少 %q：%s", want, s)
 		}

@@ -154,9 +154,8 @@ func LangSwitchHTML(lang string) string {
 // 脚本没跑或算错都会把菜单丢到视口外，等于自己给自己造故障面。
 // 整体包在 IIFE 里、找不到控件就直接 return，注入一次即可，重复执行无副作用。
 func langSwitchScript() string {
-	return `<script>(function(){var d=document;function box(){return d.querySelector('#lang-switch details.ls')}function close(){var o=box();if(o&&o.open)o.open=false}d.addEventListener('toggle',function(e){var t=e.target;if(!t.matches||!t.matches('#lang-switch details.ls')||!t.open)return;var a=t.querySelector('.ls-item[aria-checked="true"]');if(a&&a.focus)a.focus()},true);d.addEventListener('click',function(e){var o=box();if(o&&o.open&&!o.contains(e.target))close()});d.addEventListener('keydown',function(e){if(e.key==='Escape')close()})})();</script>`
+	return `<script>(function(){var d=document;function box(){return d.querySelector('#lang-switch details.ls')}function close(restoreFocus){var o=box();if(!o||!o.open)return;o.open=false;if(restoreFocus){var s=o.querySelector('summary');if(s&&s.focus)s.focus()}}d.addEventListener('toggle',function(e){var t=e.target;if(!t.matches||!t.matches('#lang-switch details.ls')||!t.open)return;var a=t.querySelector('.ls-item[aria-checked="true"]');if(a&&a.focus)a.focus()},true);d.addEventListener('click',function(e){var o=box();if(o&&o.open&&!o.contains(e.target))close(false)});d.addEventListener('keydown',function(e){if(e.key!=='Escape')return;var o=box();if(o&&o.open){e.preventDefault();close(true)}})})();</script>`
 }
-
 
 // RenderPanel 把内嵌的 panel.html 按当前语言改写成页面壳。改的都是静态标记，
 // 找不到标记时原样返回（不 panic、不猜）。

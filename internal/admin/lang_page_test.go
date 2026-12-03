@@ -138,9 +138,19 @@ func buttonBlock(t *testing.T, nav string) string {
 // 菜单必须同时给出全部语言入口，且当前语言被标成选中。
 func assertMenuHasAllLangs(t *testing.T, nav, cur string) {
 	t.Helper()
-	for _, code := range []string{"zh", "en", "ru", "ja", "fr"} {
+	for _, spec := range []struct{ code, native string }{
+		{"zh", "简体中文"},
+		{"en", "English"},
+		{"ru", "Русский"},
+		{"ja", "日本語"},
+		{"fr", "Français"},
+	} {
+		code := spec.code
 		if !strings.Contains(nav, `href="?lang=`+code+`"`) {
 			t.Fatalf("切换菜单缺少 %s 入口：%s", code, nav)
+		}
+		if !strings.Contains(nav, `>`+spec.native+`</span>`) {
+			t.Fatalf("切换菜单缺少 %s 自称 %q：%s", code, spec.native, nav)
 		}
 	}
 	if !strings.Contains(nav, `aria-checked="true" data-lang="`+cur+`"`) {
@@ -437,6 +447,11 @@ func TestLangSwitchScriptInjectedOnce(t *testing.T) {
 	iNav := strings.Index(page, `<nav id="lang-switch"`)
 	if iScript < 0 || iNav < 0 || iScript > iNav {
 		t.Fatal("行为脚本必须出现在控件之前")
+	}
+	for _, want := range []string{"restoreFocus", "close(true)", "querySelector('summary')"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("行为脚本缺少 Esc 焦点回退逻辑 %q", want)
+		}
 	}
 }
 func TestLangSwitchDoesNotTakeGridColumn(t *testing.T) {
