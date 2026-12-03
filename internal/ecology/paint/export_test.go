@@ -23,7 +23,8 @@ func TestBundleFileNameSafe(t *testing.T) {
 }
 
 func TestImportBundleValidation(t *testing.T) {
-	sv := NewService(&zoneConfigDeps{})
+	d := &zoneConfigDeps{}
+	sv := NewService(d)
 	ctx := context.Background()
 
 	if _, err := sv.ImportFishBundle(ctx, &FishBundle{Format: "wrong", Version: BundleVersion}, "琥珀湖", "test"); err == nil {
@@ -54,6 +55,10 @@ func TestImportBundleValidation(t *testing.T) {
 	if out["zone_cells"] != 1 || out["evidence_points"] != 1 {
 		t.Fatalf("手涂热点/证据点位未随导入写回: %+v", out)
 	}
+	if d.replaceCalls != 1 || d.clearCalls != 0 || d.saveCalls != 0 || len(d.replacedRows) != 1 {
+		t.Fatalf("import must use one atomic replace: replace=%d clear=%d save=%d rows=%d",
+			d.replaceCalls, d.clearCalls, d.saveCalls, len(d.replacedRows))
+	}
 
 	water := &WaterBundle{
 		Format: WaterBundleFormat, Version: BundleVersion, Loc: "来源图",
@@ -61,5 +66,23 @@ func TestImportBundleValidation(t *testing.T) {
 	}
 	if _, err := sv.ImportWaterBundle(ctx, water, "琥珀湖", "test"); err != nil {
 		t.Fatalf("正常水域导入失败: %v", err)
+	}
+}
+
+func TestImportFishBundleRejectsGlobalHotspotOutsideWater(t *testing.T) {
+	d := &zoneConfigDeps{water: []WaterCell{{GX: 1, GZ: 1, Kind: "river", Depth: 20}}}
+	sv := NewService(d)
+	b := &FishBundle{
+		Format: FishBundleFormat, Version: BundleVersion,
+		Rows: []FishPaint{{
+			FishKey: "carp", Mode: "global", Weight: 10, Color: "#fff",
+			DeepMinM: 8, ZoneEnabled: true, ZoneCells: [][2]int{{9, 9}},
+		}},
+	}
+	if _, err := sv.ImportFishBundle(context.Background(), b, "琥珀湖", "test"); err == nil {
+		t.Fatal("global hotspot outside water must be rejected")
+	}
+	if d.replaceCalls != 0 {
+		t.Fatalf("invalid import reached atomic replace: %d", d.replaceCalls)
 	}
 }

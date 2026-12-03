@@ -103,3 +103,14 @@ func TestClusterRedistributeDisabled(t *testing.T) {
 		t.Fatal("length mismatch must be inactive")
 	}
 }
+
+func TestClusterRedistributeEmptyHotspot(t *testing.T) {
+	if hf, cf, ok := ClusterRedistributeFromSums(100, 0, 4); ok || hf != 1 || cf != 1 {
+		t.Fatalf("empty hotspot sums = %v/%v active=%v, want 1/1/false", hf, cf, ok)
+	}
+	w := []float64{10, 10, 10}
+	hot := []bool{false, false, false}
+	if hf, cf, ok := ClusterRedistribute(w, hot, 4); ok || hf != 1 || cf != 1 {
+		t.Fatalf("empty hotspot mask = %v/%v active=%v, want 1/1/false", hf, cf, ok)
+	}
+}
