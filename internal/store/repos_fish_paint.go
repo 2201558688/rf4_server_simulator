@@ -18,6 +18,8 @@ type FishPaintCell = paint.FishPaintCell
 
 type FishBoost = paint.FishBoost
 
+type FishZoneConfigItem = paint.ZoneConfigItem
+
 const (
 	FishZoneModeRandom = paint.ZoneModeRandom
 	FishZoneModeFixed  = paint.ZoneModeFixed
@@ -228,12 +230,6 @@ func (d *DB) TrimGlobalHotspotsToWater(ctx context.Context, loc string, water []
 	if len(water) == 0 {
 		return 0, 0, nil // 未涂水域 → 全图皆水域，热点全部保留
 	}
-	valid := make(map[[2]int]bool, len(water))
-	for _, c := range water {
-		if c.Depth > 0 {
-			valid[[2]int{c.GX, c.GZ}] = true
-		}
-	}
 	paints, err := d.ListFishPaint(ctx, loc)
 	if err != nil {
 		return 0, 0, err
@@ -243,6 +239,12 @@ func (d *DB) TrimGlobalHotspotsToWater(ctx context.Context, loc string, water []
 		p := &paints[i]
 		if p.Mode == "area" || len(p.ZoneCells) == 0 {
 			continue
+		}
+		valid := make(map[[2]int]bool, len(water))
+		for _, c := range water {
+			if c.Depth > 0 && (p.Mode != "deep" || float64(c.Depth) >= p.DeepMinM) {
+				valid[[2]int{c.GX, c.GZ}] = true
+			}
 		}
 		kept := make([][2]int, 0, len(p.ZoneCells))
 		for _, zc := range p.ZoneCells {
@@ -354,6 +356,42 @@ func (d *DB) SetFishPaintZoneConfigForKeys(ctx context.Context, loc string, keys
 		}
 		if n != 1 {
 			return fmt.Errorf("活跃区配置目标 %s 不存在或已被删除", key)
+		}
+	}
+	return tx.Commit()
+}
+
+// SetFishPaintZoneConfigs 在一个事务中批量保存每条鱼各自的活跃区模式和固定点位。
+func (d *DB) SetFishPaintZoneConfigs(ctx context.Context, loc string, items []FishZoneConfigItem) error {
+	tx, err := d.SQL.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, item := range items {
+		mode := normalizeFishZoneMode(item.ZoneMode)
+		seen := make(map[[2]int]struct{}, len(item.ZonePoints))
+		points := make([][2]int, 0, len(item.ZonePoints))
+		for _, pt := range item.ZonePoints {
+			if _, ok := seen[pt]; ok {
+				continue
+			}
+			seen[pt] = struct{}{}
+			points = append(points, pt)
+		}
+		p := FishPaint{Points: points}
+		res, err := tx.ExecContext(ctx,
+			`UPDATE fish_paint SET zone_mode=?,zone_points_json=? WHERE loc=? AND fish_key=?`,
+			mode, p.PointsJSON(), loc, item.FishKey)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return fmt.Errorf("活跃区配置目标 %s 不存在或已被删除", item.FishKey)
 		}
 	}
 	return tx.Commit()
