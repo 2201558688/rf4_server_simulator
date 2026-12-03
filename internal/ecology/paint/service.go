@@ -168,19 +168,24 @@ func (sv *Service) hotspotFloorMaxBoost(ctx context.Context, loc string, p *Fish
 		}
 	} else {
 		w := float64(p.Weight)
-		waterCount := 0
+		waterCount, hotCount := 0, 0
 		if cells, err := sv.Deps.ListFishWaterCells(ctx, loc); err == nil {
 			for _, cell := range cells {
-				if cell.Depth > 0 {
-					waterCount++
+				if cell.Depth <= 0 || (p.Mode == "deep" && float64(cell.Depth) < p.DeepMinM) {
+					continue
+				}
+				waterCount++
+				if _, hit := hot[CellKey(cell.GX, cell.GZ)]; hit {
+					hotCount++
 				}
 			}
 		}
 		if waterCount == 0 {
 			span := sv.ActiveZoneSpan(ctx)
 			waterCount = span * span
+			hotCount = len(hot)
 		}
-		minCold, total, hotSum = w, w*float64(waterCount), w*float64(len(hot))
+		minCold, total, hotSum = w, w*float64(waterCount), w*float64(hotCount)
 	}
 	if minCold <= 0 || hotSum <= 0 || total <= hotSum {
 		return 0

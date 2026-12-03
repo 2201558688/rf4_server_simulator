@@ -1546,7 +1546,7 @@ func (s *Server) rollFishFromDBWithRules(loc, bait string, gearCapKg float64, bo
 			c.audit.emptyReason = reason
 		}
 	}
-	if gate := s.biteGateConfig(); gate.enabled && c.forcedSpecies == "" {
+	if gate := s.biteGateConfig(); gate.enabled {
 		keys, wts = s.applyBiteGates(cctx, keys, wts, c, gate, statLoc)
 		if len(keys) == 0 {
 			markEmpty("食性/水层硬门")
@@ -1558,7 +1558,7 @@ func (s *Server) rollFishFromDBWithRules(loc, bait string, gearCapKg float64, bo
 	}
 	// 区域固定鱼种名册（fish_zone，后台可编辑，默认无配置=不限制）：
 	// 落点命中独占区只出名单鱼种，命中增益区名单内加权、名单外打折。
-	if zk, zw, hit := s.applyFishZoneRoster(cctx, statLoc, keys, wts, c); hit && c.forcedSpecies == "" {
+	if zk, zw, hit := s.applyFishZoneRoster(cctx, statLoc, keys, wts, c); hit {
 		keys, wts = zk, zw
 		if len(keys) == 0 {
 			markEmpty("区域名册（独占区无交集）")
@@ -1584,7 +1584,7 @@ func (s *Server) rollFishFromDBWithRules(loc, bait string, gearCapKg float64, bo
 		s.applyFishHotspot(cctx, statLoc, keys, wts, c)
 	}
 	interests := map[string]float64{}
-	if strict && c.forcedSpecies == "" {
+	if strict {
 		base := map[string]float64{}
 		for i, key := range keys {
 			base[key] = wts[i]
@@ -1663,8 +1663,7 @@ func (s *Server) rollFishFromDBWithRules(loc, bait string, gearCapKg float64, bo
 			}
 		}
 		if !found {
-			keys = append(keys, c.forcedSpecies)
-			wts = append(wts, 1)
+			return nil
 		}
 	}
 	scale := s.tunableF("fish_weight_scale", 1)
@@ -3265,7 +3264,8 @@ func (s *Server) scheduleBiteState(sess *Session, st *FishState, preserveHooked,
 	// 生态发鱼：排 timer 前先按候选表整单轮选定鱼种；抽空后按三档检查点
 	// （路亚走独立重排间隔）分别重抽，基准不再重新起算。
 	if s.baitFirstEnabled() && st.Armed == nil && st.Bait != "" {
-		rollCtx := baitFirstContext(st, st.Loc, now, sess.weatherAt(st.Loc, now))
+		rollCtx := s.baitFirstContext(st, st.Loc, now, sess.weatherAt(st.Loc, now))
+		rollCtx.happyBite = sess.currentHappyHour().BiteBonus
 		statLoc := s.cachedResolveStatLoc(s.dbCtx(), rollCtx, st.Loc)
 		pick := s.selectBaitFirstFish(s.dbCtx(), rollCtx, statLoc, bonus)
 		st.BaitFirstSpecies = pick.Species
@@ -3443,7 +3443,8 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 		case 3:
 			baitTier = baitfirst.TierBad
 		}
-		rollCtx := baitFirstContext(st, st.Loc, now, sess.weatherAt(st.Loc, now))
+		rollCtx := s.baitFirstContext(st, st.Loc, now, sess.weatherAt(st.Loc, now))
+		rollCtx.happyBite = sess.currentHappyHour().BiteBonus
 		statLoc := s.cachedResolveStatLoc(s.dbCtx(), rollCtx, st.Loc)
 		pick := s.selectBaitFirstTierFish(s.dbCtx(), rollCtx, statLoc, st.Bonus, baitTier)
 		if pick.Empty || pick.Species == "" {
@@ -3521,6 +3522,12 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 	f := s.rollFishForRig(s.dbCtx(), uid, st.GearGuid, st.Loc, st.Bait, st.Bonus, rollCtx)
 	if f == nil {
 		st.EmptyStreak++
+		if rollCtx.forcedSpecies != "" {
+			// 预抽鱼可能因当前钩位饵或重量上限无法落地；清掉锁定后按正常链重试一轮。
+			st.BaitFirstSpecies = ""
+			rollCtx.forcedSpecies = ""
+			f = s.rollFishForRig(s.dbCtx(), uid, st.GearGuid, st.Loc, st.Bait, st.Bonus, rollCtx)
+		}
 		// 保底杂口（bite_gate_pity_rounds，0=关）：连续空杆后放宽环境类因素重掷一次，
 		// 食性硬门不动——泥鳅依然不攻亮片，只是「鱼群不在/水层不对」不再死寂。
 		if pityN := int(s.tunableF("bite_gate_pity_rounds", 0)); pityN > 0 && st.EmptyStreak >= pityN {

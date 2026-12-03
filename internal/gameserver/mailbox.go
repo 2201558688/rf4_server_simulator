@@ -1111,6 +1111,7 @@ func (s *Server) execAdminCmd(cmd *AdminCommand) {
 	case "reload_fish_paint":
 		s.invalidateFishPaint()
 		s.invalidateFishActiveZones()
+		s.invalidateFishActiveBoosts()
 		if s.DB != nil && s.tunableF("fish_active_zone_enabled", 0) == 1 {
 			s.RebuildFishActiveZonesForAllLocs(s.dbCtx())
 		}
