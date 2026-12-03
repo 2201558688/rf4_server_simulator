@@ -19,6 +19,8 @@
 - [游戏内查鱼：坐标](fish-query-coordinates.md)：查鱼回复里坐标口径与地图落点换算。
 - [游戏内查鱼：水域](fish-query-water.md)：查鱼回复里水域/深度口径与工具用法。
 
+- [Chat localization](chat-localization.md): language selection, localized notifications and gear assistant commands.
+
 ## 机制专题
 
 单个机制的实现边界与验收口径。新增一份，必须回到本文登记（归属规则见
