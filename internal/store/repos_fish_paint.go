@@ -268,8 +268,18 @@ func (d *DB) TrimGlobalHotspotsToWater(ctx context.Context, loc string, water []
 
 // DeleteFishPaint 删除一条鱼的配置。
 func (d *DB) DeleteFishPaint(ctx context.Context, loc, fishKey string) error {
-	_, err := d.SQL.ExecContext(ctx, `DELETE FROM fish_paint WHERE loc=? AND fish_key=?`, loc, fishKey)
-	return err
+	tx, err := d.SQL.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM fish_paint WHERE loc=? AND fish_key=?`, loc, fishKey); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM fish_active_boost WHERE loc=? AND fish_key=?`, loc, fishKey); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ClearFishPaintLoc 清空整张地图的画笔配置（后台「清空此图」用）。
