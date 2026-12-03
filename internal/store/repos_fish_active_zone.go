@@ -135,7 +135,12 @@ func (d *DB) UpdateFishActiveZoneEdit(ctx context.Context, loc, fishKey string, 
 	sets = append(sets, `manual=1`)
 	sets = append(sets, `updated_ts=?`)
 	args = append(args, time.Now().Unix(), loc, fishKey)
-	res, err := d.SQL.ExecContext(ctx,
+	tx, err := d.SQL.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx,
 		`UPDATE fish_active_zone SET `+strings.Join(sets, ",")+` WHERE loc=? AND fish_key=?`, args...)
 	if err != nil {
 		return err
@@ -150,7 +155,7 @@ func (d *DB) UpdateFishActiveZoneEdit(ctx context.Context, loc, fishKey string, 
 	// 倍率真源同步：后台改单鱼倍率时写回 fish_active_boost，避免被重掷冲掉。
 	// 保留原 rarity_class（分档标签不随手动倍率变），source 标记 admin 手改。
 	if tempWeight != nil {
-		_, err = d.SQL.ExecContext(ctx,
+		_, err = tx.ExecContext(ctx,
 			`INSERT INTO fish_active_boost(loc,fish_key,boost,rarity_class,source,updated_ts)
 			 VALUES(?,?,?,COALESCE((SELECT rarity_class FROM fish_active_boost WHERE loc=? AND fish_key=?),4),'admin',strftime('%s','now'))
 			 ON CONFLICT(loc,fish_key) DO UPDATE SET boost=excluded.boost,source='admin',updated_ts=excluded.updated_ts`,
@@ -159,5 +164,5 @@ func (d *DB) UpdateFishActiveZoneEdit(ctx context.Context, loc, fishKey string, 
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
