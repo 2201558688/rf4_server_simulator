@@ -96,6 +96,8 @@ func TestPaintModWiring(t *testing.T) {
 	for _, path := range []string{
 		"/api/fish/fish-bait-ranks?loc=test",
 		"/api/fish/hotspot-catch-expect?loc=test",
+		"/api/fish/paint/export",
+		"/api/fish/water/export",
 	} {
 		resp := authedGet(path)
 		body, _ := io.ReadAll(resp.Body)

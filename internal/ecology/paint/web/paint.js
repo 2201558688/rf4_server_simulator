@@ -1812,14 +1812,16 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         await post('/api/fish/paint', cfgBody(key, cfg));
         cfg.persisted = true;
       }
-      for (const key of toDelete) await post('/api/fish/paint/delete', { loc, fish_key: key });
+      for (const key of toDelete) {
+        await post('/api/fish/paint/delete', { loc, fish_key: key });
+        S.cfg.delete(key);
+      }
       if (saveSeq !== (S.changeSeq || 0)) {
         S.dirty = true;
         toast('保存期间产生了新的修改，旧请求已提交，新改动仍保留为待保存', 'warn');
         return;
       }
       S.dirty = false;
-      await reload();
       refreshProps(); refreshList(); drawPaint(); drawActive(); updateSideStats();
       refreshInspectIfOpen();
       toast(`已保存 ${toSave.length} 条鱼${toDelete.length ? '，删除 ' + toDelete.length + ' 条空配置' : ''}`);
