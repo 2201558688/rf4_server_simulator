@@ -214,10 +214,7 @@ func main() {
 
 	// ---- 监督器 ----
 	binDir := filepath.Dir(mustExePath())
-	app.sup = supervisor.New(binDir, *configPath, "logs")
-	// 与 supervisor 共用同一个句柄：它的进度行和 launcher 自身日志写同一份
-	// logs/launcher.log，两个句柄交错追加会让行序错乱。
-	app.sup.SetLauncherLog(launcherLog)
+	app.sup = newSupervisor(binDir, *configPath, "logs", launcherLog)
 	// 状态回调可能在托盘初始化之前（甚至并发）触发，必须自吞异常，
 	// 否则一次托盘调用失败就会带走整个 launcher 及其子进程管理。
 	app.sup.SetStateCallback(func() {
@@ -702,6 +699,14 @@ func (a *app) closeAdmin() {
 }
 
 // ---- 辅助 ----
+
+// newSupervisor 把 launcher 已打开的日志句柄注入 supervisor，避免两边各开一个
+// 句柄写同一份 logs/launcher.log 造成行序和轮转水位错乱。
+func newSupervisor(binDir, configPath, logDir string, launcherLog *logging.File) *supervisor.Supervisor {
+	sup := supervisor.New(binDir, configPath, logDir)
+	sup.SetLauncherLog(launcherLog)
+	return sup
+}
 
 // panelLogger 写 launcher 级日志：stdout（有控制台的构建）+ logs/launcher.log。
 //

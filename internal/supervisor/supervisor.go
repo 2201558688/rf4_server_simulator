@@ -87,13 +87,14 @@ type ProcInfo struct {
 }
 
 type proc struct {
-	spec      Spec
-	cmd       *exec.Cmd
-	state     ProcState
-	pid       int
-	startedAt time.Time
-	restarts  int
-	fails     int
+	spec       Spec
+	cmd        *exec.Cmd
+	stdoutDone chan struct{} // stdout/stderr 管道读完后关闭；由 s.mu 保护
+	state      ProcState
+	pid        int
+	startedAt  time.Time
+	restarts   int
+	fails      int
 
 	ringMu  sync.Mutex
 	ring    []string // 环形日志（含时间戳前缀）
@@ -317,10 +318,14 @@ func (s *Supervisor) launch(p *proc) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	// StdoutPipe 由 Wait 关闭，所以必须先等扫描器读到 EOF 再 Wait；
+	// 否则进程最后几行可能还没被 scanner 取走就被管道关闭丢掉。
+	stdoutDone := make(chan struct{})
 	// 这些字段都由 s.mu 保护（Status/supervise/StopOne 都持锁读写），
 	// 新进程刚起来时的第一次 Status 快照必须拿到完整一致的一组值。
 	s.mu.Lock()
 	p.cmd = cmd
+	p.stdoutDone = stdoutDone
 	p.pid = cmd.Process.Pid
 	p.state = StateRunning
 	p.startedAt = time.Now()
@@ -331,6 +336,7 @@ func (s *Supervisor) launch(p *proc) error {
 	p.logf("[%s] 已启动 pid=%d", p.spec.Name, p.pid)
 
 	go func() {
+		defer close(stdoutDone)
 		sc := bufio.NewScanner(stdout)
 		sc.Buffer(make([]byte, 64*1024), 1024*1024)
 		for sc.Scan() {
@@ -430,17 +436,35 @@ func (s *Supervisor) LauncherLogPath() string {
 func (s *Supervisor) supervise(p *proc) {
 	backoff := time.Second
 	for {
-		err := p.cmd.Wait()
 		s.mu.Lock()
-		if s.stopping || p.stopReq {
+		cmd, stdoutDone := p.cmd, p.stdoutDone
+		s.mu.Unlock()
+		if cmd == nil {
+			return
+		}
+		// Wait 会关掉 StdoutPipe，先等 scanner 读完才能保住最后几行输出。
+		if stdoutDone != nil {
+			<-stdoutDone
+		}
+		err := cmd.Wait()
+
+		s.mu.Lock()
+		stopping := s.stopping || p.stopReq
+		s.mu.Unlock()
+		if stopping {
+			// 最终行和管道尾行都写完后再关句柄；状态也等落盘后才置 stopped，
+			// 这样 StopAll 不会提前返回并让 Close 抢先关掉文件。
+			p.logf("[%s] 已停止", p.spec.Name)
+			p.closeLogFile()
+			s.mu.Lock()
 			p.state = StateStopped
 			p.pid = 0
 			s.clearBuild(p)
 			s.mu.Unlock()
-			p.logf("[%s] 已停止", p.spec.Name)
 			s.notify()
 			return
 		}
+		s.mu.Lock()
 		p.fails++
 		p.restarts++
 		consec := p.fails
@@ -465,6 +489,10 @@ func (s *Supervisor) supervise(p *proc) {
 
 		s.mu.Lock()
 		if s.stopping || p.stopReq {
+			s.mu.Unlock()
+			p.logf("[%s] 已停止", p.spec.Name)
+			p.closeLogFile()
+			s.mu.Lock()
 			p.state = StateStopped
 			p.pid = 0
 			s.clearBuild(p)
@@ -501,8 +529,8 @@ func (s *Supervisor) StopOne(name string) error {
 		p.logf("[%s] 收到停止指令", name)
 		_ = p.cmd.Process.Kill() // SQLite WAL 下安全；硬杀避免 Windows 信号复杂性
 	}
-	// 关句柄必须在写完停止行之后：先关会把这一行连同环形缓冲一起丢掉。
-	p.closeLogFile() // 停机后释放句柄，外部工具可直接读取/轮转
+	// 这里不关句柄：supervise 在 cmd.Wait 后还要写“已停止”并接收管道尾行，
+	// 句柄在那里关闭，保证生命周期日志完整落盘。
 	return nil
 }
 
