@@ -2,6 +2,7 @@
  "admin.audit.admin": "管理后台里做过的每一次修改（最近 200 条）。",
  "admin.audit.all": "全部",
  "admin.audit.audit": "审计日志",
+ "admin.audit.delete_player_done": "删除玩家档案（完成）",
  "admin.audit.login": "登录",
  "admin.audit.none": "没有记录",
  "admin.audit.player": "玩家",

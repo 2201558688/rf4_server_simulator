@@ -2,6 +2,7 @@
  "admin.audit.admin": "管理画面で行われたすべての変更（直近 200 件）。",
  "admin.audit.all": "すべて",
  "admin.audit.audit": "監査ログ",
+ "admin.audit.delete_player_done": "プレイヤープロフィールを削除（完了）",
  "admin.audit.login": "ログイン",
  "admin.audit.none": "記録なし",
  "admin.audit.player": "プレイヤー",

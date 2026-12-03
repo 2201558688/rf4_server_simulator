@@ -2,6 +2,7 @@
  "admin.audit.admin": "Каждое изменение, сделанное в панели управления (последние 200 записей).",
  "admin.audit.all": "Все",
  "admin.audit.audit": "Журнал аудита",
+ "admin.audit.delete_player_done": "Удалить профиль игрока (готово)",
  "admin.audit.login": "Вход",
  "admin.audit.none": "Записей нет",
  "admin.audit.player": "Игрок",

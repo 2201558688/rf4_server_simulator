@@ -2,6 +2,7 @@
  "admin.audit.admin": "Every console change (latest 200 rows).",
  "admin.audit.all": "All",
  "admin.audit.audit": "Audit log",
+ "admin.audit.delete_player_done": "Delete player profile (done)",
  "admin.audit.login": "Sign in",
  "admin.audit.none": "No records",
  "admin.audit.player": "Players",

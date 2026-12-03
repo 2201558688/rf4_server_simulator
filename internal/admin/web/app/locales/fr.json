@@ -2,6 +2,7 @@
  "admin.audit.admin": "Chaque modification effectuée dans la console d'administration (les 200 dernières).",
  "admin.audit.all": "Tout",
  "admin.audit.audit": "Journal d'audit",
+ "admin.audit.delete_player_done": "Supprimer le profil du joueur (terminé)",
  "admin.audit.login": "Connexion",
  "admin.audit.none": "Aucun enregistrement",
  "admin.audit.player": "Joueur",
