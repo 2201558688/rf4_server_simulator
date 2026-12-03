@@ -494,6 +494,7 @@ var boolTunableKeys = map[string]bool{
 	"condition_health_enabled":        true,
 	"condition_fishing_pause_enabled": true,
 	"bite_pace_enabled":               true,
+	"sonar_echo":                      true,
 }
 
 func (s *Server) handleTunableSet(w http.ResponseWriter, r *http.Request) {
