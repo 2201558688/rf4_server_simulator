@@ -331,3 +331,141 @@ func TestItemMarksWriteFailureLogsWarn(t *testing.T) {
 	}
 	assertNoMiscPush(t, gc)
 }
+
+// TestItemMarksReadFailureLogsWarn 读库故障必须与“物品不存在/非本人”区分，
+// 并记录可定位到 GUID 与命令号的告警。
+func TestItemMarksReadFailureLogsWarn(t *testing.T) {
+	srv, sess, _ := newMiscProbe(t)
+	g := firstMarkedGUID(t, srv)
+	if err := srv.DB.SQL.Close(); err != nil {
+		t.Fatalf("关闭测试数据库失败: %v", err)
+	}
+	if err := srv.DB.SQL.Ping(); err == nil {
+		t.Fatal("测试数据库仍可用，读库失败路径未被覆盖")
+	}
+
+	sink := &panicLogSink{}
+	body, ok := hItemSetFlag(miscCtxLog(sess, 4, 9,
+		proto.Args524(proto.GuidArr([]string{g}), proto.U32(0), proto.U32(1), proto.U32(1)),
+		slog.New(slog.NewTextHandler(sink, nil))))
+	if !ok || len(body) == 0 {
+		t.Fatal("读库失败时仍应回 800 快照")
+	}
+	logText := sink.String()
+	for _, want := range []string{"4/9 读取物品失败", "guid=" + guidShort(g), "cmd=4/9"} {
+		if !strings.Contains(logText, want) {
+			t.Fatalf("读库失败日志缺少 %q，实得: %s", want, logText)
+		}
+	}
+}
+
+// TestItemMarksPushFailureLogsWarn 两帧推送都失败时必须分别留痕，不能只减少 pushed。
+func TestItemMarksPushFailureLogsWarn(t *testing.T) {
+	srv, sess, _ := newMiscProbe(t)
+	g := firstMarkedGUID(t, srv)
+
+	sink := &panicLogSink{}
+	body, ok := hItemSetFlag(miscCtxLog(sess, 4, 9,
+		proto.Args524(proto.GuidArr([]string{g}), proto.U32(0), proto.U32(1), proto.U32(1)),
+		slog.New(slog.NewTextHandler(sink, nil))))
+	if !ok || len(body) == 0 {
+		t.Fatal("推送失败时仍应回 800 快照")
+	}
+	logText := sink.String()
+	for _, want := range []string{
+		"4/9 推送 4/21 失败", "cmd=4/21",
+		"4/9 推送 4/22 失败", "cmd=4/22",
+		"guid=" + guidShort(g),
+	} {
+		if !strings.Contains(logText, want) {
+			t.Fatalf("推送失败日志缺少 %q，实得: %s", want, logText)
+		}
+	}
+}
+
+// TestItemMarksPushRebuildFailuresLogWarn 写库成功后重读失败或构树失败都不能静默。
+func TestItemMarksPushRebuildFailuresLogWarn(t *testing.T) {
+	t.Run("重读失败", func(t *testing.T) {
+		srv, sess, _ := newMiscProbe(t)
+		g := firstMarkedGUID(t, srv)
+		trigger := `CREATE TRIGGER item_mark_delete_after_update
+			AFTER UPDATE OF fields_json ON item
+			WHEN NEW.guid = '` + g + `'
+			BEGIN
+				DELETE FROM item WHERE guid = NEW.guid;
+			END`
+		if _, err := srv.DB.SQL.Exec(trigger); err != nil {
+			t.Fatalf("创建重读失败触发器: %v", err)
+		}
+
+		sink := &panicLogSink{}
+		body, ok := hItemSetFlag(miscCtxLog(sess, 4, 9,
+			proto.Args524(proto.GuidArr([]string{g}), proto.U32(0), proto.U32(1), proto.U32(1)),
+			slog.New(slog.NewTextHandler(sink, nil))))
+		if !ok || len(body) == 0 {
+			t.Fatal("推送重读失败时仍应回 800 快照")
+		}
+		logText := sink.String()
+		for _, want := range []string{"4/9 推送重读物品失败", "guid=" + guidShort(g), "cmd=4/9"} {
+			if !strings.Contains(logText, want) {
+				t.Fatalf("推送重读失败日志缺少 %q，实得: %s", want, logText)
+			}
+		}
+	})
+
+	t.Run("构树失败", func(t *testing.T) {
+		srv, sess, _ := newMiscProbe(t)
+		g := firstMarkedGUID(t, srv)
+		trigger := `CREATE TRIGGER item_mark_corrupt_after_update
+			AFTER UPDATE OF fields_json ON item
+			WHEN NEW.guid = '` + g + `' AND NEW.fields_json <> 'not-json'
+			BEGIN
+				UPDATE item SET fields_json = 'not-json' WHERE guid = NEW.guid;
+			END`
+		if _, err := srv.DB.SQL.Exec(trigger); err != nil {
+			t.Fatalf("创建构树失败触发器: %v", err)
+		}
+
+		sink := &panicLogSink{}
+		body, ok := hItemSetFlag(miscCtxLog(sess, 4, 9,
+			proto.Args524(proto.GuidArr([]string{g}), proto.U32(0), proto.U32(1), proto.U32(1)),
+			slog.New(slog.NewTextHandler(sink, nil))))
+		if !ok || len(body) == 0 {
+			t.Fatal("构树失败时仍应回 800 快照")
+		}
+		logText := sink.String()
+		for _, want := range []string{"4/9 构建推送物品树失败", "guid=" + guidShort(g), "cmd=4/22"} {
+			if !strings.Contains(logText, want) {
+				t.Fatalf("构树失败日志缺少 %q，实得: %s", want, logText)
+			}
+		}
+	})
+}
+
+// TestItemMarksRejectsForeignGUID 4/9 只能修改当前会话玩家的物品。
+func TestItemMarksRejectsForeignGUID(t *testing.T) {
+	srv, sess, ctx := newMiscProbe(t)
+	foreign, err := srv.CreateItem(ctx, 1000002, "tele_10012_tl16", "backpack", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := srv.DB.GetItemByGUID(ctx, foreign.GUID)
+	if err != nil || row == nil {
+		t.Fatalf("读取他人物品失败: %v", err)
+	}
+	if row.UID != 1000002 {
+		t.Fatalf("夹具归属错误: uid=%d", row.UID)
+	}
+	before := miscItemMarks(t, srv, foreign.GUID)
+	gc := attachTestTunnel(t, srv, sess)
+
+	body, ok := hItemSetFlag(miscCtx(sess, 4, 9,
+		proto.Args524(proto.GuidArr([]string{foreign.GUID}), proto.U32(0), proto.U32(1), proto.U32(1))))
+	if !ok || len(body) == 0 {
+		t.Fatal("跨玩家请求仍应回 800 快照")
+	}
+	if after := miscItemMarks(t, srv, foreign.GUID); after != before {
+		t.Fatalf("跨玩家请求不应改库: %d -> %d", before, after)
+	}
+	assertNoMiscPush(t, gc)
+}

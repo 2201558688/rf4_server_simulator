@@ -28,7 +28,7 @@ Status: done
   - `flag` 收窄到 `u16`（掩码 `0xFFFF`，与 `pfapfdlnfbj` 的字段宽度一致），置位只允许已知实义位：`1`=收藏、`16`=禁用删除/出售、`256`=钓鱼游；越界位或未知位的置位请求直接拒绝并记日志，清位仍须处于 `u16` 范围，但不受已知位白名单限制。
   - 标记位写 `dbgaheblmei`（`pfapfdlnfbj`，位 1 = 收藏），不写 `hgaijieklek`（服务端状态位：复古/限量/手工/损坏）。字段语义见 `internal/wiregen/tables.go` 中 `pfapfdlnfbj` 的说明。
   - 写库成功后逐件推 `4/21`（删旧）+ `4/22`（新树）；响应保持 `800` 容器快照（`dlbahppbdad`）。
-  - 标记位已是目标值且无需截断时不写库，但仍补发一轮 `4/21` + `4/22`（含 `flag=0` 的空请求）：客户端丢帧导致界面与库失步时，再点一次即可自愈。若存量含越界高位，即使低 16 位不变也会截断写库，只有写库成功后才记「已截断写回」`Warn`；若计算结果恰好是 `0xFFFF` null 哨兵，则拒绝写回与推送并记 `Warn`。字段解析、序列化或落库失败时记 `Warn`（带 `guid` 与 `err`），不写库也不推送。
+  - 标记位已是目标值且无需截断时不写库，但仍补发一轮 `4/21` + `4/22`（含 `flag=0` 的空请求）：客户端丢帧导致界面与库失步时，再点一次即可自愈。若存量含越界高位，即使低 16 位不变也会截断写库，只有写库成功后才记「已截断写回」`Warn`；若计算结果恰好是 `0xFFFF` null 哨兵，则拒绝写回与推送并记 `Warn`。字段解析、序列化或落库失败时记 `Warn`（带 `guid` 与 `err`），不写库也不推送。读库故障、写库后重读/构树失败，以及 `4/21`、`4/22` 推送返回 0 时同样记 `Warn`，带 `guid` 与命令号；物品不存在和非本人物品保持静默跳过。
 - `internal/gameserver/csnames.go`：常量 `csSubtype` 更名 `csItemMarks`（同一字段 `dbgaheblmei`，名称改为实际语义），调用点同步。
 - 数据与迁移：不改表结构，不需要旧库升级。
 - 协议与兼容：不改 `args code`、不改字段形状；客户端基线 `4.0.25034`。回滚口径见 Testing Decisions：只回滚实现、保留测试会整包编译失败；完整恢复旧实现则没有自动信号，需人工回归。
@@ -48,6 +48,8 @@ Status: done
   - `TestItemMarksRejectsNullSentinel`：覆盖 `0x1FFFE` 置收藏位会得到 `0xFFFF` 的边界，断言保持原值、无推送且记 `null 哨兵` `Warn`。
   - `TestItemMarksParamWarnings`：多组整数与白名单外置位分别断言 `Warn` 文本（可断言 logger）。
   - `TestItemMarksWriteFailureLogsWarn`：用 `PRAGMA query_only` 注入写失败，断言记「落库失败」`Warn`、状态不变、不推送。
+  - `TestItemMarksReadFailureLogsWarn` / `TestItemMarksPushFailureLogsWarn` / `TestItemMarksPushRebuildFailuresLogWarn`：分别覆盖读库故障、两帧推送失败、写后重读失败与构树失败，断言日志带 `guid` 和命令号。
+  - `TestItemMarksRejectsForeignGUID`：玩家 `1000002` 的物品由会话 `1000001` 发起 4/9，断言库值不变且没有 `4/21` / `4/22` 推送；移除归属守卫后该用例失败。
 - 回归：`internal/gameserver/broken_flags_test.go` 同步到 `csItemMarks`。
 - 护栏形态：`setItemMarks` / `csItemMarks` 是本 PR 新增符号。只回滚实现、保留测试时整包编译失败；完整恢复旧实现（含旧测试）时没有任何信号。因此测试按「新符号 + 新行为」编写，不承诺回滚会变红。
 

@@ -6,7 +6,9 @@ package gameserver
 // 相同命令，因此这里只负责补齐缺失的处理。
 
 import (
+	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -89,7 +91,13 @@ func hItemSetFlag(ctx *Ctx) ([]byte, bool) {
 	pushGuids := make([]string, 0, len(guids))
 	for _, g := range guids {
 		row, err := srv.DB.GetItemByGUID(cctx, g)
-		if err != nil || row == nil || row.UID != ctx.Sess.Userid {
+		if err != nil {
+			if !errors.Is(err, sql.ErrNoRows) {
+				ctx.Log.Warn("4/9 读取物品失败", "guid", guidShort(g), "cmd", "4/9", "err", err)
+			}
+			continue
+		}
+		if row == nil || row.UID != ctx.Sess.Userid {
 			continue
 		}
 		fields, ferr := FieldsFromJSON(row.FieldsJSON)
@@ -134,15 +142,36 @@ func hItemSetFlag(ctx *Ctx) ([]byte, bool) {
 	pushed := 0
 	for _, g := range pushGuids {
 		row, err := srv.DB.GetItemByGUID(cctx, g)
-		if err != nil || row == nil || row.UID != ctx.Sess.Userid {
+		if err != nil {
+			ctx.Log.Warn("4/9 推送重读物品失败", "guid", guidShort(g), "cmd", "4/9", "err", err)
+			continue
+		}
+		if row == nil {
+			ctx.Log.Warn("4/9 推送重读物品不存在", "guid", guidShort(g), "cmd", "4/9")
+			continue
+		}
+		if row.UID != ctx.Sess.Userid {
+			ctx.Log.Warn("4/9 推送重读物品归属不一致", "guid", guidShort(g), "cmd", "4/9",
+				"uid", row.UID, "session_uid", ctx.Sess.Userid)
 			continue
 		}
 		tree, terr := srv.ItemToTree(cctx, row)
-		if terr != nil || tree == nil {
+		if terr != nil {
+			ctx.Log.Warn("4/9 构建推送物品树失败", "guid", guidShort(row.GUID), "cmd", "4/22", "err", terr)
+			continue
+		}
+		if tree == nil {
+			ctx.Log.Warn("4/9 构建推送物品树为空", "guid", guidShort(row.GUID), "cmd", "4/22")
 			continue
 		}
 		del := ctx.Sess.Push(4, 21, proto.Args524(proto.GuidArr([]string{row.GUID})))
 		add := ctx.Sess.Push(4, 22, proto.Args(proto.S("61"), tree))
+		if del == 0 {
+			ctx.Log.Warn("4/9 推送 4/21 失败", "guid", guidShort(row.GUID), "cmd", "4/21")
+		}
+		if add == 0 {
+			ctx.Log.Warn("4/9 推送 4/22 失败", "guid", guidShort(row.GUID), "cmd", "4/22")
+		}
 		if del != 0 && add != 0 {
 			pushed++
 		}
