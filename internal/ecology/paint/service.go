@@ -37,6 +37,7 @@ type Deps interface {
 	ClearFishPaintLoc(ctx context.Context, loc string) error
 	FishPaintGroupFor(ctx context.Context, loc, fishKey string) string
 	FishPaintGroupKeys(ctx context.Context, loc, group, exclude string) ([]string, error)
+	SetFishPaintZoneConfigs(ctx context.Context, loc string, items []ZoneConfigItem) error
 	SetFishPaintZoneConfigForKeys(ctx context.Context, loc string, keys []string, mode string, points [][2]int) error
 	SetFishPaintZoneEnabled(ctx context.Context, loc, fishKey string, enabled bool) error
 	GetGlobalZonePoints(ctx context.Context, loc string) (GlobalZonePoints, error)
@@ -369,10 +370,8 @@ func (sv *Service) SaveZoneConfig(ctx context.Context, loc string, items []ZoneC
 		}
 		it.ZonePoints = points
 	}
-	for _, it := range items {
-		if err := sv.Deps.SetFishPaintZoneConfigForKeys(ctx, loc, []string{it.FishKey}, it.ZoneMode, it.ZonePoints); err != nil {
-			return failed(err)
-		}
+	if err := sv.Deps.SetFishPaintZoneConfigs(ctx, loc, items); err != nil {
+		return failed(err)
 	}
 	fixed, mixed, random := 0, 0, 0
 	points := 0
