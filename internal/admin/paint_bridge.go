@@ -38,6 +38,10 @@ func (b *paintBridge) SaveFishPaint(ctx context.Context, p *paint.FishPaint, by 
 	return b.s.db.SaveFishPaint(ctx, p, by)
 }
 
+func (b *paintBridge) ReplaceFishPaintLoc(ctx context.Context, loc string, rows []paint.FishPaint, by string) error {
+	return b.s.db.ReplaceFishPaintLoc(ctx, loc, rows, by)
+}
+
 func (b *paintBridge) DeleteFishPaint(ctx context.Context, loc, fishKey string) error {
 	return b.s.db.DeleteFishPaint(ctx, loc, fishKey)
 }

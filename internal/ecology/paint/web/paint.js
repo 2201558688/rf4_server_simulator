@@ -1518,12 +1518,14 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         h('div', { class: 'zsec-title' }, '热点区（生态聚团）'),
         h('div', { class: 'help', text: '生态化发鱼分两层：①零和恒定控制——基础权重经手涂热点、窝料各做一次零和搬运，总权重（抽象鱼数）守恒；②实际鱼权重——拿零和结果叠钓点、天气、水温、昼夜、拟饵等，得到落饵点真实在场的鱼，再按食性分档抽吃饵鱼。环境只改咬钩意愿，不参与第一层、不改鱼的位置；热点唯一来源是画笔手涂格，无自动选块/重掷。' }),
         h('div', { class: 'field' }, h('label', { class: 'muted small' },
+          h('input', { type: 'checkbox', checked: on('bait_first_roll_enabled', 0), onchange: (e) => setZoneTunable('bait_first_roll_enabled', e.target.checked ? '1' : '0') }), ' 启用饵优先发鱼链（默认关闭）')),
+        h('div', { class: 'field' }, h('label', { class: 'muted small' },
           h('input', { type: 'checkbox', checked: on('fish_active_zone_enabled', 0), onchange: (e) => setZoneTunable('fish_active_zone_enabled', e.target.checked ? '1' : '0') }), ' 启用热点区聚团')),
         numRow('fish_active_zone_boost', '兜底热点倍率（查不到分档时用，默认 12；倍率不设上限）', 1, 1000000, 0.1, 12),
         h('div', { class: 'field', style: { marginTop: '8px' } }, h('label', { class: 'muted small' },
           h('input', { type: 'checkbox', checked: on('bait_first_denom_floor_enabled', 0), onchange: (e) => setZoneTunable('bait_first_denom_floor_enabled', e.target.checked ? '1' : '0') }), ' 启用总权重下限（默认关闭）')),
         numRow('bait_first_denom_floor', '总权重下限（默认 124，需先开启开关）', 1, 100000, 1, 124),
-        h('div', { class: 'help', text: '默认热点倍率按 (水域,鱼种) 权重稀有度分档：1–5 极其罕见×3、6–12 罕见×6、13+ 普通×12；查不到时按兜底值，单鱼可在上方属性栏手改且分档标签不变。已有热点区时倍率动态封顶，保证非热点格权重不低于 1，判鱼折算也按同一口径截断。区域鱼热点须至少留 1 格活动区在热点之外；全域鱼热点落在已涂水域内（水域更新会裁掉水外热点）。概率分母是落饵点全部在场鱼的权重和（含不吃这款饵的鱼），分子才是吃饵鱼份额；总权重下限默认关闭，开启后分母不足下限时按下限算，模拟鱼少区域鱼口下降。' }));
+        h('div', { class: 'help', text: '饵优先发鱼链默认关闭，确认迁移、区域名册和鱼口门都符合预期后再开启。默认热点倍率按 (水域,鱼种) 权重稀有度分档：1–5 极其罕见×3、6–12 罕见×6、13+ 普通×12；查不到时按兜底值，单鱼可在上方属性栏手改且分档标签不变。已有热点区时倍率动态封顶，保证非热点格权重不低于 1，判鱼折算也按同一口径截断。区域鱼热点须至少留 1 格活动区在热点之外；全域鱼热点落在已涂水域内（水域更新会裁掉水外热点）。概率分母是落饵点全部在场鱼的权重和（含不吃这款饵的鱼），分子才是吃饵鱼份额；总权重下限默认关闭，开启后分母不足下限时按下限算，模拟鱼少区域鱼口下降。' }));
     };
     refreshZoneSec = drawZoneSec;
     api('/api/tunables').then((t) => { zoneTunables = t || {}; drawZoneSec(); }).catch(() => drawZoneSec());
