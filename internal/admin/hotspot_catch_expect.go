@@ -437,7 +437,11 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 		}
 		total, hotSum, minCold := hotspotSums(p, hotKeys, waterCount)
 		if hotSum > 0 && total > hotSum {
-			res.EffectiveBoost = baitfirst.ClusterMaxBoost(total, hotSum, minCold)
+			configured := boostByFish[fishKey]
+			if configured <= 0 {
+				configured = baitDropFloat(tunables["fish_active_zone_boost"], 12)
+			}
+			res.EffectiveBoost = math.Round(math.Min(configured, baitfirst.ClusterMaxBoost(total, hotSum, minCold))*100) / 100
 		}
 	}
 

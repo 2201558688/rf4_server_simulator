@@ -1,6 +1,10 @@
 // 水域与鱼种：每个水域出哪些鱼、各占多少、咬钩快慢。
 // 鱼群区域（格子版）已屏蔽；活动区/热点区/水域统一在「生态编辑器」里编辑。
-import { paintEditor } from './paint.js';
+let paintEditorModule;
+const loadPaintEditor = async () => {
+  if (!paintEditorModule) paintEditorModule = await import('./paint.js');
+  return paintEditorModule.paintEditor;
+};
 import {
   h, api, apiList, post, toast, errText, pageHead, pageTabs, work, ib, h2s, h3s, hint, note, kv, bullets, pill, badge, btn, empty, loading,
   searchBox, debounce, sidePage, confirmDialog, navigate, Form, savebar, render, webURL, fmt, setCrumbTail,
@@ -51,6 +55,7 @@ export default async function waters(params, scope) {
     return [head, tabsEl, work([h2s(loc), seg, empty('水域配置读取失败', '未取得当前水域的完整配置，不能编辑。'), btn('重试', render)])];
   }
   if (tab === 'eco') {
+    const paintEditor = await loadPaintEditor();
     const picker = h('select', { class: 'select', 'aria-label': '选择水域', onchange: e => navigate('waters', e.target.value, tab) },
       list.map(a => h('option', { value: a.loc, text: a.loc + (a.map_kind === 'sea' ? '（海图）' : ''), selected: a.loc === loc })));
     return [

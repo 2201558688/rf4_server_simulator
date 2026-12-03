@@ -197,8 +197,14 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     if (!toSave.length && !toDelete.length) { S.dirty = false; return; }
     autoSaving = true;
     try {
-      for (const [key, cfg] of toSave) await post('/api/fish/paint', cfgBody(key, cfg));
-      for (const key of toDelete) await post('/api/fish/paint/delete', { loc, fish_key: key });
+      for (const [key, cfg] of toSave) {
+        await post('/api/fish/paint', cfgBody(key, cfg));
+        cfg.persisted = true;
+      }
+      for (const key of toDelete) {
+        await post('/api/fish/paint/delete', { loc, fish_key: key });
+        S.cfg.delete(key);
+      }
       // 热点区恒按手涂格生效，配置写库即生效：落饵详情按新权重重算。
       S.dirty = false;
       drawActive(); updateSideStats();
@@ -564,7 +570,12 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
   // 全域/深水鱼只能落在已涂水域格（未涂水域视为全图水域，不限制）。
   function hotspotCellAllowed(cfg, ck) {
     if (cfg.mode === 'area') return cfg.cells.has(ck);
-    if (S.water.size > 0) return S.water.has(ck);
+    if (S.water.size > 0) {
+      const water = S.water.get(ck);
+      if (!water || Number(water.depth) <= 0) return false;
+      if (cfg.mode === 'deep' && Number(water.depth) < Number(cfg.deep_min_m || 8)) return false;
+      return true;
+    }
     return true; // 未涂水域 → 全图皆水域
   }
   // 倍率真源（不做「无热点显示 1」的展示修正），校验一律用这个值。
@@ -587,9 +598,14 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
       }
     } else {
       minCold = sampleHot = clampW(cfg.weight);
-      const waterCount = S.water.size || 128 * 128;
+      const eligible = new Set([...S.water.entries()]
+        .filter(([, water]) => Number(water.depth) > 0 && (cfg.mode !== 'deep' || Number(water.depth) >= Number(cfg.deep_min_m || 8)))
+        .map(([ck]) => ck));
+      const waterCount = eligible.size || (!S.water.size ? 128 * 128 : 0);
+      let hotCount = 0;
+      for (const ck of set) if (eligible.has(ck)) hotCount++;
       total = minCold * waterCount;
-      hot = minCold * set.size;
+      hot = minCold * hotCount;
     }
     if (!(hot > 0) || !(total > hot) || !(minCold > 0)) {
       return { ok: true, cap: Infinity, eff: b, total, hot, minCold, sampleHot, cold: 1, hotWeight: r2n(sampleHot * b), coldWeight: r2n(minCold) };
@@ -1140,7 +1156,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
   }
   // 用鼠标箭头 / 鱼情工具点格，或从右侧拖饵到地图格：打开同一个浮框。
   async function queryCell(gx, gz, baitOverride) {
-    if (!S.water.has(cellKey(gx, gz))) { toast('这个格子不在绘制的水域内，请在涂过水域的格子上查询', 'bad'); return; }
+    if (S.water.size > 0 && !S.water.has(cellKey(gx, gz))) { toast('这个格子不在绘制的水域内，请在涂过水域的格子上查询', 'bad'); return; }
     if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null; await flushAutoSave(); }
     const ins = S.inspect;
     ins.gx = gx; ins.gz = gz; ins.open = true; ins.rows = [];
@@ -1496,15 +1512,28 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     // suppress/inhibit/activation/自动重掷已在生态化发鱼里废弃，不再暴露。
     const zoneSec = h('div', { class: 'zsec' });
     let zoneTunables = {};
+    let zoneTunablesLoaded = false;
+    let zoneTunablesError = false;
+    let loadZoneTunables;
     const setZoneTunable = async (key, value) => {
       try {
         await post('/api/tunables', { key, value: String(value) });
         zoneTunables[key] = String(value);
         refreshInspectIfOpen();
         toast('已生效；判鱼侧约 30 秒内同步');
-      } catch (e) { toast(errText(e), 'bad'); }
+      } catch (e) {
+        toast(errText(e), 'bad');
+        drawZoneSec();
+      }
     };
     const drawZoneSec = () => {
+      if (!zoneTunablesLoaded) {
+        zoneSec.replaceChildren(
+          h('div', { class: 'zsec-title' }, '热点区（生态聚团）'),
+          h('div', { class: 'help', text: zoneTunablesError ? '运行参数读取失败，不能安全显示或修改生态开关。' : '正在读取运行参数…' }),
+          zoneTunablesError ? btn('重试', () => loadZoneTunables(), 'sm') : null);
+        return;
+      }
       const on = (key, def) => String(zoneTunables[key] ?? def) === '1';
       const numRow = (key, label, min, max, step, def) => h('div', { class: 'field' },
         h('label', { class: 'muted small', text: label }),
@@ -1528,7 +1557,19 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         h('div', { class: 'help', text: '饵优先发鱼链默认关闭，确认迁移、区域名册和鱼口门都符合预期后再开启。默认热点倍率按 (水域,鱼种) 权重稀有度分档：1–5 极其罕见×3、6–12 罕见×6、13+ 普通×12；查不到时按兜底值，单鱼可在上方属性栏手改且分档标签不变。已有热点区时倍率动态封顶，保证非热点格权重不低于 1，判鱼折算也按同一口径截断。区域鱼热点须至少留 1 格活动区在热点之外；全域鱼热点落在已涂水域内（水域更新会裁掉水外热点）。概率分母是落饵点全部在场鱼的权重和（含不吃这款饵的鱼），分子才是吃饵鱼份额；总权重下限默认关闭，开启后分母不足下限时按下限算，模拟鱼少区域鱼口下降。' }));
     };
     refreshZoneSec = drawZoneSec;
-    api('/api/tunables').then((t) => { zoneTunables = t || {}; drawZoneSec(); }).catch(() => drawZoneSec());
+    loadZoneTunables = () => {
+      zoneTunablesError = false;
+      drawZoneSec();
+      api('/api/tunables').then((t) => {
+        zoneTunables = t || {};
+        zoneTunablesLoaded = true;
+        drawZoneSec();
+      }).catch(() => {
+        zoneTunablesError = true;
+        drawZoneSec();
+      });
+    };
+    loadZoneTunables();
 
     function toggleFish(key) {
       if (S.sel.has(key)) { S.sel.delete(key); if (S.active === key) S.active = S.sel.size ? [...S.sel][S.sel.size - 1] : null; }
@@ -1762,6 +1803,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     try {
       for (const [key, cfg] of toSave) {
         await post('/api/fish/paint', cfgBody(key, cfg));
+        cfg.persisted = true;
       }
       for (const key of toDelete) await post('/api/fish/paint/delete', { loc, fish_key: key });
       S.dirty = false;
