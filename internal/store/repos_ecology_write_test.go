@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"io/fs"
 	"path/filepath"
 	"testing"
 )
@@ -31,7 +32,7 @@ func TestReplaceFishPaintLocRollsBackOnFailure(t *testing.T) {
 		{Loc: "lake", FishKey: "new", Mode: "global", Weight: 20, Color: "#fff", DeepMinM: 8, Enabled: true},
 		{Loc: "lake", FishKey: "bad", Mode: "global", Weight: 30, Color: "#fff", DeepMinM: 8, Enabled: true},
 	}
-	if err := db.ReplaceFishPaintLoc(ctx, "lake", rows, "test"); err == nil {
+	if err := db.ReplaceFishPaintLoc(ctx, "lake", rows, nil, "test"); err == nil {
 		t.Fatal("replace should fail")
 	}
 	got, err := db.ListFishPaint(ctx, "lake")
@@ -40,6 +41,31 @@ func TestReplaceFishPaintLocRollsBackOnFailure(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].FishKey != "old" {
 		t.Fatalf("failed replace did not preserve old rows: %+v", got)
+	}
+}
+
+func TestReplaceFishPaintLocImportsBoosts(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "paint-boosts.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	rows := []FishPaint{{
+		Loc: "lake", FishKey: "carp", Mode: "global", Weight: 4, Color: "#fff",
+		DeepMinM: 8, Enabled: true,
+	}}
+	if err := db.ReplaceFishPaintLoc(ctx, "lake", rows, map[string]FishBoost{
+		"carp": {Boost: 9, Source: "admin"},
+	}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	boost, rarity, source, found := db.FishActiveBoostInfoFor(ctx, "lake", "carp")
+	if !found || boost != 9 || rarity != 1 || source != "admin" {
+		t.Fatalf("imported boost=%v rarity=%d source=%q found=%v", boost, rarity, source, found)
 	}
 }
 
@@ -112,6 +138,20 @@ func TestSetFishPaintZoneConfigForKeysIsAtomic(t *testing.T) {
 	}
 	if mode != "random" {
 		t.Fatalf("failed group update leaked partial mode: %q", mode)
+	}
+}
+
+func TestSetFishPaintZoneConfigForKeysRejectsMissingFish(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "zone-config-missing.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetFishPaintZoneConfigForKeys(context.Background(), "lake", []string{"missing"}, "random", nil); err == nil {
+		t.Fatal("missing fish must fail instead of reporting success")
 	}
 }
 
@@ -207,4 +247,77 @@ func TestFishActiveBoostFallsBackToCurrentPaintWeight(t *testing.T) {
 	if !found || boost != 3 || rarity != 1 || source != "fish_config_all_20261202_tier3_6_12" {
 		t.Fatalf("fallback boost=%v rarity=%d source=%q found=%v", boost, rarity, source, found)
 	}
+}
+
+func TestFishActiveBoostDefaultTierTracksChangedPaintWeight(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "boost-weight-change.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	p := FishPaint{Loc: "克马羚诺也湖", FishKey: "midori_g", Mode: "global", Weight: 50, Color: "#fff", DeepMinM: 8, Enabled: true}
+	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
+		t.Fatal(err)
+	}
+	boost, rarity, source, found := db.FishActiveBoostInfoFor(ctx, p.Loc, p.FishKey)
+	if !found || boost != 12 || rarity != 4 || source == "" {
+		t.Fatalf("default tier stayed stale: boost=%v rarity=%d source=%q found=%v", boost, rarity, source, found)
+	}
+	if err := db.UpdateFishActiveBoostValue(ctx, p.Loc, p.FishKey, 9, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, rarity, _, _ := db.FishActiveBoostInfoFor(ctx, p.Loc, p.FishKey); rarity != 4 {
+		t.Fatalf("admin boost rarity=%d, want current tier 4", rarity)
+	}
+}
+
+func TestEcologyMigrationsRemapLegacyBranch(t *testing.T) {
+	db := openCatchHistoryDBAtVersion(t, 74)
+	type branchMigration struct {
+		version int64
+		oldName string
+		file    string
+	}
+	migrations := []branchMigration{
+		{75, "migrations/00075_fish_paint.sql", "migrations/00087_fish_paint.sql"},
+		{76, "migrations/00076_brush_weight_preset.sql", "migrations/00088_brush_weight_preset.sql"},
+		{77, "migrations/00077_fish_active_zone.sql", "migrations/00089_fish_active_zone.sql"},
+		{78, "migrations/00078_fish_water_mask.sql", "migrations/00090_fish_water_mask.sql"},
+		{79, "migrations/00079_fish_active_zone_manual.sql", "migrations/00091_fish_active_zone_manual.sql"},
+		{80, "migrations/00080_fish_paint_group.sql", "migrations/00092_fish_paint_group.sql"},
+		{81, "migrations/00081_fish_zone_pins.sql", "migrations/00093_fish_zone_pins.sql"},
+		{82, "migrations/00082_fish_zone_enabled.sql", "migrations/00094_fish_zone_enabled.sql"},
+		{83, "migrations/00083_fish_global_zone_points.sql", "migrations/00095_fish_global_zone_points.sql"},
+		{84, "migrations/00084_bait_first_tunables.sql", "migrations/00096_bait_first_tunables.sql"},
+		{85, "migrations/00085_fish_hotspot_cells.sql", "migrations/00097_fish_hotspot_cells.sql"},
+		{86, "migrations/00086_fish_active_boost.sql", "migrations/00098_fish_active_boost.sql"},
+	}
+	for _, m := range migrations {
+		body, err := fs.ReadFile(migrationsFS, m.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.SQL.Exec(string(body)); err != nil {
+			t.Fatalf("seed legacy migration %s: %v", m.oldName, err)
+		}
+		if _, err := db.SQL.Exec(`INSERT INTO schema_migrations VALUES(?,?,0)`, m.version, m.oldName); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(t, db, `SELECT COUNT(*) FROM schema_migrations WHERE version=75 AND name='migrations/00075_runtime_uid_indexes.sql'`, 1)
+	assertCount(t, db, `SELECT COUNT(*) FROM schema_migrations WHERE name IN (
+		'migrations/00075_fish_paint.sql','migrations/00076_brush_weight_preset.sql',
+		'migrations/00077_fish_active_zone.sql','migrations/00078_fish_water_mask.sql',
+		'migrations/00079_fish_active_zone_manual.sql','migrations/00080_fish_paint_group.sql',
+		'migrations/00081_fish_zone_pins.sql','migrations/00082_fish_zone_enabled.sql',
+		'migrations/00083_fish_global_zone_points.sql','migrations/00084_bait_first_tunables.sql',
+		'migrations/00085_fish_hotspot_cells.sql','migrations/00086_fish_active_boost.sql')`, 0)
+	assertCount(t, db, `SELECT COUNT(*) FROM schema_migrations WHERE version BETWEEN 87 AND 99`, 13)
 }
