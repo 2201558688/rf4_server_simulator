@@ -7,7 +7,7 @@ const loadPaintEditor = async () => {
 };
 import {
   h, api, apiList, post, toast, errText, pageHead, pageTabs, work, ib, h2s, h3s, hint, note, kv, bullets, pill, badge, btn, empty, loading,
-  searchBox, debounce, sidePage, confirmDialog, navigate, Form, savebar, render, webURL, fmt, setCrumbTail,
+  searchBox, debounce, sidePage, confirmDialog, navigate, Form, savebar, render, webURL, fmt, setCrumbTail, svg,
 } from '../core.js';
 
 const ORDER = ['克马羚诺也湖', '埃尔克湖', '惟有诺克河', '旧奥斯特罗格湖', '白河', '廓里湖', '梅德韦杰湖', '沃尔霍夫河', '北顿涅茨河', '苏拉河', '拉多加湖', '琥珀湖', '拉多加湖群岛', '阿赫图巴河', '铜湖', '下通古斯卡河', '亚马河', '挪威海'];
@@ -56,8 +56,7 @@ export default async function waters(params, scope) {
   }
   if (tab === 'eco') {
     const paintEditor = await loadPaintEditor();
-    const picker = h('select', { class: 'select', 'aria-label': '选择水域', onchange: e => navigate('waters', e.target.value, tab) },
-      list.map(a => h('option', { value: a.loc, text: a.loc + (a.map_kind === 'sea' ? '（海图）' : ''), selected: a.loc === loc })));
+    const picker = waterPicker({ list, loc, onPick: next => navigate('waters', next, tab) });
     return [
       pageHead('生态编辑器', '在同一张图上切换活动区、热点区与水域：选鱼涂分布、涂聚团热点、标出河海池塘与断头河。'),
       tabsEl,
@@ -202,4 +201,187 @@ function addFish(fish, done) {
     })) : empty('没有找到'));
   }, 250);
   const { close } = sidePage({ title: '添加鱼种', body: h('div', { class: 'stack' }, searchBox('输入鱼名，如 狗鱼', search), results) });
+}
+
+// ---------- 水域地图选择器 ----------
+// 原生 <select> 的下拉由系统绘制，层级、尺寸、定位都不可控：一展开就把地图和
+// 右侧面板整块盖住，也没法加遮罩和筛选。这里换成受控弹层。
+const SHEET_MAX = 640;
+
+export function waterPicker({ list, loc, onPick }) {
+  const cur = list.find((a) => a.loc === loc) || list[0];
+  const trigger = h('button', {
+    type: 'button', class: 'btn map-pick', 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
+    'aria-label': '选择水域', title: '选择水域', onclick: () => open(),
+  },
+    h('span', { class: 'map-pick-cap', text: '地图' }),
+    h('b', { class: 'map-pick-name', text: cur ? cur.loc : '' }),
+    cur && cur.map_kind === 'sea' ? h('span', { class: 'map-pick-tag', text: '（海图）' }) : null,
+    svg('<path d="m6 9 6 6 6-6"/>', 16));
+  let layer = null;
+  let detach = null;
+
+  function open() {
+    if (layer && !layer.isConnected) { detach?.(); detach = null; layer = null; }
+    if (layer) return;
+    const search = h('input', {
+      class: 'input map-pick-search', placeholder: '搜索水域', 'aria-label': '搜索水域',
+      autocomplete: 'off', spellcheck: 'false',
+    });
+    const emptyBox = h('div', { class: 'map-pick-empty', text: '没有匹配的水域', hidden: true });
+    const rows = list.map((a) => {
+      const on = a.loc === loc;
+      return {
+        a,
+        el: h('div', {
+          class: 'map-pick-opt' + (on ? ' on' : ''), role: 'option', tabindex: '-1',
+          'aria-selected': String(on), dataset: { loc: a.loc }, onclick: () => pick(a),
+        },
+          h('span', { class: 'grow', text: a.loc }),
+          a.map_kind === 'sea' ? h('span', { class: 'map-pick-tag', text: '（海图）' }) : null,
+          on ? svg('<path d="m5 13 4 4L19 7"/>', 16) : null),
+      };
+    });
+    const byLoc = new Map(rows.map((r) => [r.a.loc, r]));
+    const box = h('div', { class: 'map-pick-list', role: 'listbox', 'aria-label': '选择水域' }, ...rows.map((r) => r.el));
+    const panel = h('div', { class: 'map-pick-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': '选择水域' },
+      h('div', { class: 'map-pick-head' },
+        h('b', { class: 'grow', text: '选择水域' }),
+        h('button', { type: 'button', class: 'btn ghost icon sm', 'aria-label': '关闭', title: '关闭', onclick: () => close() },
+          svg('<path d="M18 6 6 18M6 6l12 12"/>', 14))),
+      h('div', { class: 'map-pick-search-row' }, search),
+      box, emptyBox);
+    layer = h('div', { class: 'map-pick-layer', dataset: { mode: 'popover', side: 'down' } },
+      h('div', { class: 'map-pick-scrim', onclick: () => close() }), panel);
+    document.body.append(layer);
+
+    function place() {
+      const ev = panel;
+      if (window.matchMedia('(max-width:' + SHEET_MAX + 'px)').matches) {
+        layer.dataset.mode = 'sheet';
+        ev.style.cssText = '';
+        return;
+      }
+      const r = trigger.getBoundingClientRect();
+      const gap = 8, pad = 12, cap = 440;
+      const w = Math.min(380, Math.max(280, Math.round(r.width)));
+      const below = innerHeight - r.bottom - gap - pad;
+      const above = r.top - gap - pad;
+      const side = below >= 240 || above <= below ? 'down' : 'up';
+      const avail = side === 'up' ? above : below;
+      if (avail < 200) { layer.dataset.mode = 'sheet'; ev.style.cssText = ''; return; }
+      layer.dataset.mode = 'popover';
+      layer.dataset.side = side;
+      ev.style.cssText = 'width:' + w + 'px;left:' + Math.max(pad, Math.min(Math.round(r.left), innerWidth - w - pad)) +
+        'px;max-height:' + Math.min(cap, avail) + 'px;';
+      if (side === 'up') ev.style.cssText += 'top:auto;bottom:' + Math.round(innerHeight - r.top + gap) + 'px;';
+      else ev.style.cssText += 'bottom:auto;top:' + Math.round(r.bottom + gap) + 'px;';
+    }
+
+    const visible = () => rows.filter((r) => !r.el.hidden);
+    search.addEventListener('input', () => {
+      const q = search.value.trim().toLowerCase();
+      for (const r of rows) r.el.hidden = !!q && !r.a.loc.toLowerCase().includes(q);
+      const n = visible().length;
+      box.hidden = n === 0;
+      emptyBox.hidden = n > 0;
+    });
+    search.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        visible()[0]?.el.focus({ preventScroll: true });
+        return;
+      }
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const first = visible()[0];
+      if (first) pick(first.a);
+    });
+    panel.addEventListener('keydown', (e) => {
+      const items = visible().map((r) => r.el);
+      if (!items.length) return;
+      const at = items.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const step = e.key === 'ArrowDown' ? 1 : -1;
+        const next = at < 0 ? items[0] : items[(at + step + items.length) % items.length];
+        next.focus({ preventScroll: true });
+        next.scrollIntoView({ block: 'nearest' });
+        return;
+      }
+      if (e.key === 'Home' || e.key === 'End') {
+        e.preventDefault();
+        const next = e.key === 'Home' ? items[0] : items[items.length - 1];
+        next.focus({ preventScroll: true });
+        next.scrollIntoView({ block: 'nearest' });
+        return;
+      }
+      if (at >= 0 && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        const hit = byLoc.get(items[at].dataset.loc);
+        if (hit) pick(hit.a);
+      }
+    });
+
+    const onKey = (e) => {
+      if (!layer) return;
+      if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+      if (e.key !== 'Tab') return;
+      const focusable = [...panel.querySelectorAll('button:not(:disabled), input:not(:disabled)')]
+        .filter((el) => el.getClientRects().length);
+      if (!focusable.length) return;
+      const first = focusable[0], last = focusable[focusable.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !panel.contains(document.activeElement))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !panel.contains(document.activeElement))) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    const onViewport = () => place();
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', onViewport, true);
+    window.addEventListener('resize', onViewport);
+    detach = () => {
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', onViewport, true);
+      window.removeEventListener('resize', onViewport);
+    };
+
+    place();
+    if (layer.dataset.mode === 'sheet') {
+      const sel = rows.find((r) => r.a.loc === loc) || rows[0];
+      if (sel) { sel.el.focus({ preventScroll: true }); sel.el.scrollIntoView({ block: 'center' }); }
+    } else {
+      search.focus({ preventScroll: true });
+    }
+    getComputedStyle(panel).transform;
+    layer.classList.add('is-open');
+    trigger.setAttribute('aria-expanded', 'true');
+  }
+
+  function close() {
+    const el = layer;
+    if (!el) return;
+    layer = null;
+    detach?.();
+    detach = null;
+    el.classList.remove('is-open');
+    el.classList.add('is-closing');
+    trigger.setAttribute('aria-expanded', 'false');
+    Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)).then(() => {
+      el.remove();
+      if (trigger.isConnected) trigger.focus({ preventScroll: true });
+    });
+  }
+
+  function pick(a) {
+    if (!a) return;
+    close();
+    if (a.loc !== loc) onPick(a.loc);
+  }
+
+  return trigger;
 }
