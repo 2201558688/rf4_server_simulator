@@ -160,6 +160,47 @@ func (d *DB) SaveFishPaint(ctx context.Context, p *FishPaint, who string) error 
 	return err
 }
 
+// ReplaceFishPaintLoc 在一个事务里整图替换画笔配置，供 JSON 导入使用。
+func (d *DB) ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPaint, who string) error {
+	now := float64(time.Now().UnixNano()) / 1e9
+	for i := range rows {
+		p := &rows[i]
+		p.Loc = loc
+		p.NormalizeCells()
+		p.NormalizePoints()
+		p.NormalizeZoneCells()
+		if err := p.Validate(); err != nil {
+			return err
+		}
+	}
+
+	tx, err := d.SQL.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM fish_paint WHERE loc=?`, loc); err != nil {
+		return err
+	}
+	stmt, err := tx.PrepareContext(ctx,
+		`INSERT INTO fish_paint(loc,fish_key,mode,weight,color,deep_min_m,cells_json,enabled,updated_ts,updated_by,group_name,zone_enabled,zone_mode,zone_points_json,zone_cells_json)
+		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for i := range rows {
+		p := &rows[i]
+		if _, err := stmt.ExecContext(ctx,
+			loc, p.FishKey, p.Mode, p.Weight, p.Color, p.DeepMinM, p.CellsJSON(),
+			boolInt(p.Enabled), now, who, p.Group, boolInt(p.ZoneEnabled),
+			normalizeFishZoneMode(p.ZoneMode), p.PointsJSON(), p.ZoneCellsJSON()); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // TrimGlobalHotspotsToWater 水域更新后裁剪全域/深水鱼的热点格：落在水外的
 // zone_cells 一律移除。区域鱼热点受活动区约束，由 ValidateHotspot 单独校验，
 // 这里不碰。返回被裁剪的鱼数与格子数。水域为空表示全图皆水域，不做裁剪。

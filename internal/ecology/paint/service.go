@@ -32,6 +32,7 @@ type Deps interface {
 	FishPaintPresets(ctx context.Context, loc string) map[string]int
 	FishExists(ctx context.Context, fishKey string) (bool, error)
 	SaveFishPaint(ctx context.Context, p *FishPaint, by string) error
+	ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPaint, by string) error
 	DeleteFishPaint(ctx context.Context, loc, fishKey string) error
 	ClearFishPaintLoc(ctx context.Context, loc string) error
 	FishPaintGroupFor(ctx context.Context, loc, fishKey string) string
@@ -217,6 +218,33 @@ func sameZoneCells(a, b [][2]int) bool {
 	return true
 }
 
+// validateHotspotWater 保证全域/深水热点位于已涂水域；区域鱼的热点已经
+// 在 ValidateHotspot 中按自己的活动区格校验。
+func (sv *Service) validateHotspotWater(ctx context.Context, p *FishPaint) error {
+	if p == nil || p.Mode == "area" || len(p.ZoneCells) == 0 {
+		return nil
+	}
+	cells, err := sv.Deps.ListFishWaterCells(ctx, p.Loc)
+	if err != nil {
+		return failed(err)
+	}
+	valid := make(map[[2]int]struct{}, len(cells))
+	for _, cell := range cells {
+		if cell.Depth > 0 {
+			valid[[2]int{cell.GX, cell.GZ}] = struct{}{}
+		}
+	}
+	if len(valid) == 0 {
+		return nil // No painted water means the whole map is treated as water.
+	}
+	for _, cell := range p.ZoneCells {
+		if _, ok := valid[cell]; !ok {
+			return bad(fmt.Sprintf("全域/深水鱼热点必须在已涂水域内（%d,%d 不在水域）", cell[0], cell[1]))
+		}
+	}
+	return nil
+}
+
 // SavePaint 保存一条鱼的画笔配置，并按分组规则同步同科鱼的活跃区模式与固定点位。
 func (sv *Service) SavePaint(ctx context.Context, p *FishPaint, actor string) error {
 	exists, err := sv.Deps.FishExists(ctx, p.FishKey)
@@ -234,6 +262,10 @@ func (sv *Service) SavePaint(ctx context.Context, p *FishPaint, actor string) er
 		if c[2] < 1 || c[2] > limit {
 			return bad("格子权重需在 1–" + strconv.Itoa(limit) + " 之间")
 		}
+	}
+	p.NormalizeZoneCells()
+	if err := sv.validateHotspotWater(ctx, p); err != nil {
+		return err
 	}
 	// 涂热点格（或从关闭状态启用）时校验最低权重：非热点格不得低于 1。
 	// 之前已经落库的违规配置不因此卡死，用户擦格或降倍率仍可保存。

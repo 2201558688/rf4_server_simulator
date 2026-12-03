@@ -267,25 +267,26 @@ func (d *DB) runMigrationTx(ctx context.Context, conn *sql.Conn) error {
 			}
 		}
 		if specs, ok := ecologyColumnMigrations[name]; ok {
-			allPresent := true
+			statements := make([]string, 0, len(specs)+1)
 			for _, spec := range specs {
-				for _, col := range spec.columns {
-					var n int
-					if err := conn.QueryRowContext(ctx,
-						fmt.Sprintf(`SELECT COUNT(*) FROM pragma_table_info('%s') WHERE name=?`, spec.table), col).Scan(&n); err != nil {
-						return err
-					}
-					if n == 0 {
-						allPresent = false
-					}
+				var n int
+				if err := conn.QueryRowContext(ctx,
+					fmt.Sprintf(`SELECT COUNT(*) FROM pragma_table_info('%s') WHERE name=?`, spec.table), spec.column).Scan(&n); err != nil {
+					return err
+				}
+				if n == 0 {
+					statements = append(statements, spec.alter)
 				}
 			}
-			if allPresent {
-				body = []byte("-- 列已存在，跳过 ALTER，只登记新编号")
+			if remains := ecologyColumnRemainders[name]; strings.TrimSpace(remains) != "" {
+				statements = append(statements, strings.TrimSpace(remains))
 			}
+			body = []byte(strings.Join(statements, "\n"))
 		}
-		if _, err := conn.ExecContext(ctx, string(body)); err != nil {
-			return fmt.Errorf("迁移 %s: %w", name, err)
+		if len(strings.TrimSpace(string(body))) > 0 {
+			if _, err := conn.ExecContext(ctx, string(body)); err != nil {
+				return fmt.Errorf("迁移 %s: %w", name, err)
+			}
 		}
 		if _, err := conn.ExecContext(ctx,
 			`INSERT INTO schema_migrations(version, name, applied_at) VALUES(?,?,?)`,
@@ -379,23 +380,43 @@ var renumberedColumnMigrations = map[string]struct {
 }
 
 // ecologyColumnMigrations 列出生态编辑器的 ADD COLUMN 迁移。旧库或残留库可能
-// 已经建过这些列但没登记迁移号，SQLite 的 ALTER TABLE 不支持 IF NOT EXISTS，
-// 列齐全时只登记、不重放 DDL。一条迁移可涉及多张表。
+// 已经建过其中部分列但没登记迁移号。迁移时逐列检查，只补缺失列，并保留
+// ecologyColumnRemainders 里的回填 SQL。
 var ecologyColumnMigrations = map[string][]struct {
-	table   string
-	columns []string
+	table  string
+	column string
+	alter  string
 }{
-	"migrations/00091_fish_active_zone_manual.sql": {{table: "fish_active_zone", columns: []string{"manual"}}},
+	"migrations/00091_fish_active_zone_manual.sql": {{
+		table: "fish_active_zone", column: "manual",
+		alter: "ALTER TABLE fish_active_zone ADD COLUMN manual INTEGER NOT NULL DEFAULT 0;",
+	}},
 	"migrations/00092_fish_paint_group.sql": {
-		{table: "fish_paint", columns: []string{"group_name"}},
-		{table: "fish_active_zone", columns: []string{"side"}},
+		{table: "fish_paint", column: "group_name",
+			alter: "ALTER TABLE fish_paint ADD COLUMN group_name TEXT NOT NULL DEFAULT '';"},
+		{table: "fish_active_zone", column: "side",
+			alter: "ALTER TABLE fish_active_zone ADD COLUMN side INTEGER NOT NULL DEFAULT 3;"},
 	},
 	"migrations/00093_fish_zone_pins.sql": {
-		{table: "fish_paint", columns: []string{"zone_mode", "zone_points_json"}},
-		{table: "fish_active_zone", columns: []string{"centers_json"}},
+		{table: "fish_paint", column: "zone_mode",
+			alter: "ALTER TABLE fish_paint ADD COLUMN zone_mode TEXT NOT NULL DEFAULT 'random';"},
+		{table: "fish_paint", column: "zone_points_json",
+			alter: "ALTER TABLE fish_paint ADD COLUMN zone_points_json TEXT NOT NULL DEFAULT '';"},
+		{table: "fish_active_zone", column: "centers_json",
+			alter: "ALTER TABLE fish_active_zone ADD COLUMN centers_json TEXT NOT NULL DEFAULT '';"},
 	},
-	"migrations/00094_fish_zone_enabled.sql":  {{table: "fish_paint", columns: []string{"zone_enabled"}}},
-	"migrations/00097_fish_hotspot_cells.sql": {{table: "fish_paint", columns: []string{"zone_cells_json"}}},
+	"migrations/00094_fish_zone_enabled.sql": {{
+		table: "fish_paint", column: "zone_enabled",
+		alter: "ALTER TABLE fish_paint ADD COLUMN zone_enabled INTEGER NOT NULL DEFAULT 1;",
+	}},
+	"migrations/00097_fish_hotspot_cells.sql": {{
+		table: "fish_paint", column: "zone_cells_json",
+		alter: "ALTER TABLE fish_paint ADD COLUMN zone_cells_json TEXT NOT NULL DEFAULT '';",
+	}},
+}
+
+var ecologyColumnRemainders = map[string]string{
+	"migrations/00094_fish_zone_enabled.sql": "UPDATE fish_paint SET zone_enabled=0 WHERE mode<>'area';",
 }
 
 // catchTackleCatBackfillSQL 是 00055 迁移里除 ALTER TABLE 之外的部分（回填 + 索引）。
