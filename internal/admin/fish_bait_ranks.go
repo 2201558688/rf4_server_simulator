@@ -135,6 +135,8 @@ func (s *Server) handleFishBaitRanks(w http.ResponseWriter, r *http.Request) {
 	// 与判鱼同序算点位真实权重：底权重 → 手涂热点零和 → 环境意愿。
 	x, z := (float64(gx)+0.5)*paint.CellM, (float64(gz)+0.5)*paint.CellM
 	ck := paint.CellKey(gx, gz)
+	// denomBase 为本格在场鱼基准权重和（手涂后、热点前）× 昼夜。
+	denomBase := 0.0
 	presentWeight := 0.0
 	targetBase := 0.0
 	targetActive := false
@@ -156,6 +158,13 @@ func (s *Server) handleFishBaitRanks(w http.ResponseWriter, r *http.Request) {
 		}
 		if base <= 0 || math.IsNaN(base) || math.IsInf(base, 0) {
 			continue
+		}
+		// 分母基准在热点折算前累加，只叠昼夜。
+		ecoRow := ecology[key]
+		if ecologyOn && ecoRow.enabled {
+			denomBase += base * gameserver.ExportedFishDielWeight(key, hour, ecoRow.dielCurve, ecoRow.dielMask)
+		} else {
+			denomBase += base
 		}
 		if zoneOn && hasPaint && p.ZoneEnabled && len(p.ZoneCells) > 0 {
 			hotCells := map[int64]struct{}{}
@@ -240,7 +249,7 @@ func (s *Server) handleFishBaitRanks(w http.ResponseWriter, r *http.Request) {
 	allBaits, _ := s.loadBaitCatalog(ctx)
 	carnivore := gameserver.ExportedCarnivoreByDiet(eco.dietJSON)
 	rows := make([]fishBaitRankRow, 0, 256)
-	denom := baitDropDenom(presentWeight, denomFloor)
+	denom := baitDropDenom(denomBase, denomFloor)
 	for _, cand := range allBaits {
 		tier, strength, reason := baitDropEvaluate(fishName, cand, evidence[fishKey], official[fishKey], eco.dietJSON, carnivore)
 		if tier == baitDropTierBlocked || strength <= 0 {
@@ -300,7 +309,7 @@ func (s *Server) handleFishBaitRanks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{
 		"loc": loc, "gx": gx, "gz": gz, "fish_key": fishKey, "fish_name": fishName,
 		"hour": hour, "zone_on": zoneOn, "active": targetActive,
-		"denom_floor": denomFloor, "denom": denom,
+		"denom_floor": denomFloor, "denom": denom, "denom_base": denomBase,
 		"point_weight": targetBase, "present_weight": presentWeight,
 		"total": total, "truncated_per_tier": fishBaitRankMax,
 		"rows": kept,

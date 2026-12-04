@@ -287,6 +287,8 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 	//   点位底权重（roster/override/paint）→ 手涂热点零和聚团 → 环境咬钩意愿。
 	// suppress / inhibit / 污染池已废弃。
 	x, z := (float64(gx)+0.5)*paint.CellM, (float64(gz)+0.5)*paint.CellM
+	// denomBase 为本格在场鱼基准权重和（手涂后、热点前）× 昼夜。
+	denomBase := 0.0
 	envBase := make(map[string]float64, len(roster))
 	hotspotFactor := map[string]float64{}
 	hotspotActive := map[string]bool{}
@@ -309,6 +311,13 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 		}
 		if base <= 0 || math.IsNaN(base) || math.IsInf(base, 0) {
 			continue
+		}
+		// 分母基准在热点折算前累加，只叠昼夜。
+		ecoRow := ecology[key]
+		if ecologyOn && ecoRow.enabled {
+			denomBase += base * gameserver.ExportedFishDielWeight(key, hour, ecoRow.dielCurve, ecoRow.dielMask)
+		} else {
+			denomBase += base
 		}
 
 		// 热点零和折算：热区内格 ×hotFactor，其余 ×coldFactor，总量守恒。
@@ -482,14 +491,14 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// totalWeight 仍是吃这款饵的有效权重合计，仅作展示；
-	// 分母取点位全鱼权重和 presentWeight——与判鱼同口径，含不吃饵的鱼。
+	// denom 由 denomBase 计算；presentWeight 仅作诊断展示。
 	totalWeight := 0.0
 	for _, row := range rows {
 		if row.Weight > 0 {
 			totalWeight += row.Weight
 		}
 	}
-	denom := baitDropDenom(presentWeight, denomFloor)
+	denom := baitDropDenom(denomBase, denomFloor)
 	if denom > 0 {
 		for i := range rows {
 			rows[i].Share = rows[i].Weight / denom * 100
@@ -508,7 +517,7 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{
 		"loc": loc, "gx": gx, "gz": gz, "bait": baitID, "bait_name": baitName,
 		"hour": hour, "zone_on": zoneOn,
-		"denom_floor": denomFloor, "denom": denom,
+		"denom_floor": denomFloor, "denom": denom, "denom_base": denomBase,
 		"present_weight": presentWeight, "total_weight": totalWeight,
 		"rows": rows,
 	})

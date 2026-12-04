@@ -154,3 +154,57 @@ func TestBaitFirstEvidenceRetriesAfterLoadFailure(t *testing.T) {
 		t.Fatal("successful retry must mark evidence loaded")
 	}
 }
+
+// 底层分母函数只按传入基准叠昼夜。
+func TestBaitFirstDenominatorBaseIgnoresPointModifiers(t *testing.T) {
+	s, _ := seedBaitRuleTest(t)
+	ctx := context.Background()
+	// 生态关闭时分母等于传入基准和。
+	keys := []string{"c.roach", "frog"}
+	wts := []float64{30, 10}
+	got := s.baitFirstDenominatorBase(ctx, fishRollContext{now: time.Now()}, "rules-test", keys, wts)
+	if math.Abs(got-40) > 1e-9 {
+		t.Fatalf("denom base=%v, want 40 (传入基准和)", got)
+	}
+	// 传入大基准时按原样求和。
+	if got2 := s.baitFirstDenominatorBase(ctx, fishRollContext{now: time.Now()}, "rules-test", []string{"c.roach", "frog"}, []float64{300, 1}); math.Abs(got2-301) > 1e-9 {
+		t.Fatalf("denom base=%v, want 301 (原样基准和)", got2)
+	}
+	// 无效/禁用权重不计入分母。
+	if got3 := s.baitFirstDenominatorBase(ctx, fishRollContext{now: time.Now()}, "rules-test", []string{"c.roach", "frog"}, []float64{0, -5}); got3 != 0 {
+		t.Fatalf("invalid weights must not enter denom, got=%v", got3)
+	}
+}
+
+// 候选表分母取本格在场鱼：global 权重计入，area 本格没涂的不计入。
+func TestBaitFirstCandidateTableDenomUsesPointFish(t *testing.T) {
+	s, db := seedBaitRuleTest(t)
+	ctx := context.Background()
+	if _, err := db.SQL.Exec(`INSERT OR REPLACE INTO fish_weight_override(loc,fish_key,weight,enabled,updated_by,updated_ts)
+		VALUES('rules-test','c.roach',30,1,'test',0),('rules-test','frog',10,1,'test',0)`); err != nil {
+		t.Fatal(err)
+	}
+	// c.roach global=300 本格在场；frog area 只涂 (99,99)。
+	roach := store.FishPaint{Loc: "rules-test", FishKey: "c.roach", Mode: "global", Weight: 300, Color: "#fff", Enabled: true}
+	if err := db.SaveFishPaint(ctx, &roach, "test"); err != nil {
+		t.Fatal(err)
+	}
+	frog := store.FishPaint{Loc: "rules-test", FishKey: "frog", Mode: "area", Weight: 10,
+		Cells: [][3]int{{99, 99, 10}}, Color: "#fff", Enabled: true}
+	if err := db.SaveFishPaint(ctx, &frog, "test"); err != nil {
+		t.Fatal(err)
+	}
+	c := fishRollContext{
+		loc: "level_900_rules", baits: []string{"rule_worm"}, now: time.Now(),
+		x: 12*paint.CellM + 4, z: 12*paint.CellM + 4, hasPos: true, cache: newFishingRollCache(),
+	}
+	statLoc := s.cachedResolveStatLoc(ctx, c, c.loc)
+	_, _, _, denom, ok := s.baitFirstCandidateTable(ctx, c, statLoc, neutralFishingSkillBonus())
+	if !ok {
+		t.Fatal("candidate table unavailable")
+	}
+	// 分母应为 300。
+	if math.Abs(denom-300) > 1e-9 {
+		t.Fatalf("denom=%v, want 300 (本格在场鱼基准和)，不应含本格不出的 frog 10", denom)
+	}
+}

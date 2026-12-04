@@ -191,8 +191,9 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 
 	// 每条鱼在本点的热点折算因子与底权重（不含昼夜），逐小时只需再乘 diel。
 	type expectBase struct {
-		weight float64
+		weight float64 // 本格真实权重（含手涂格/热点），只作分子
 		factor float64
+		denom  float64 // 本格在场鱼的基准权重（手涂后、热点前），只作分母
 	}
 	bases := map[string]expectBase{}
 	zoneCells, hotspotFishCount := 0, 0
@@ -216,6 +217,8 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 		if base <= 0 || math.IsNaN(base) || math.IsInf(base, 0) {
 			continue
 		}
+		// 分母基准取手涂后的基准权重，不进热点折算。
+		denomBase := base
 		factor := 1.0
 		if zoneOn && hasPaint && p.ZoneEnabled && len(p.ZoneCells) > 0 {
 			hotCells := map[int64]struct{}{}
@@ -241,7 +244,7 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 				}
 			}
 		}
-		bases[key] = expectBase{weight: base, factor: factor}
+		bases[key] = expectBase{weight: base, factor: factor, denom: denomBase}
 	}
 
 	// 证据/官服占比与鱼情浮框同口径。
@@ -430,7 +433,7 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 	accumulate := func(vs map[string]hotspotExpectVerdict, targetKey string) (day, night hotspotCatchSegment) {
 		for hour := 0; hour < 24; hour++ {
 			unix := gameserver.ExportedWorldUnixForHour(hour)
-			present := 0.0
+			denomBase := 0.0
 			cands := make([]hotspotExpectCandidate, 0, len(roster))
 			for _, rr := range roster {
 				key := rr.FishKey
@@ -440,20 +443,25 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 				}
 				w := b.weight * b.factor
 				ecoRow := ecology[key]
+				diel := 1.0
 				if ecologyOn && ecoRow.enabled {
-					w *= gameserver.ExportedFishDielWeight(key, int64(hour), ecoRow.dielCurve, ecoRow.dielMask)
+					diel = gameserver.ExportedFishDielWeight(key, int64(hour), ecoRow.dielCurve, ecoRow.dielMask)
+					w *= diel
+				}
+				// 分母基准只叠昼夜，不进热点折算。
+				if b.denom > 0 {
+					denomBase += b.denom * diel
 				}
 				if !(w > 0) || math.IsNaN(w) || math.IsInf(w, 0) {
 					continue
 				}
-				present += w
 				v := vs[key]
 				if v.tier == baitDropTierBlocked || v.strength <= 0 {
 					continue
 				}
 				cands = append(cands, hotspotExpectCandidate{key: key, share: w * v.strength, tier: v.tier})
 			}
-			denom := baitDropDenom(present, denomFloor)
+			denom := baitDropDenom(denomBase, denomFloor)
 			if !(denom > 0) || len(cands) == 0 {
 				continue
 			}

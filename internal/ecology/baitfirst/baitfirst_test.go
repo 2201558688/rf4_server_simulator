@@ -149,3 +149,18 @@ func TestSequentialPickDenomFloor(t *testing.T) {
 		t.Fatalf("非法下限应忽略：%+v", p)
 	}
 }
+
+// 份额超过分母时必中。
+func TestSequentialPickShareExceedsDenomAlwaysHits(t *testing.T) {
+	c := []Candidate{{FishKey: "hot", Weight: 900, Chance: 1, Tier: TierGood}}
+	shares := NormalizeWeights(c)
+	denom := 100.0 // 份额超过分母
+	if !(shares[0]/denom > 1) {
+		t.Fatal("test premise: share must exceed denom")
+	}
+	for _, r := range []float64{0, 0.01, 0.5, 0.999999} {
+		if p := SequentialPick(c, shares, denom, 0, func() float64 { return r }); !p.Good || p.FishKey != "hot" {
+			t.Fatalf("r=%v 纯口应必中 hot，得到 %+v", r, p)
+		}
+	}
+}

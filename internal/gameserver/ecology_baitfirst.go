@@ -196,10 +196,46 @@ func (s *Server) lureOnlyFish(fishKey string) bool {
 	return lure >= 0.6 && other < 0.1
 }
 
+// baitFirstDenominatorBase 按昼夜权重对传入的基准权重求和。
+// 传入的基准已由 baitFirstPointDenominator 完成点位筛选，本函数不再做点位修正。
+func (s *Server) baitFirstDenominatorBase(ctx context.Context, c fishRollContext, statLoc string, keys []string, wts []float64) float64 {
+	ecologyOn := s.tunableF("fish_ecology_enabled", 0) == 1
+	_, hour := worldDayAndHour(c.now.Unix())
+	denom := 0.0
+	for i, key := range keys {
+		w := wts[i]
+		if w <= 0 || math.IsNaN(w) || math.IsInf(w, 0) {
+			continue
+		}
+		if ecologyOn {
+			w *= fishDielWeight(s.cachedFishEcology(ctx, c, key), hour)
+		}
+		if w > 0 && !math.IsNaN(w) && !math.IsInf(w, 0) {
+			denom += w
+		}
+	}
+	return denom
+}
+
+// baitFirstPointDenominator 返回本格在场鱼的基准权重和 × 昼夜，作为抽鱼分母。
+// 只经区域鱼点位与手涂格筛选：WeightAt=0 的本格不出，-1 保留为全域鱼。
+// 热点、窝料、环境、食性等修正不进分母。
+func (s *Server) baitFirstPointDenominator(ctx context.Context, c fishRollContext, statLoc string, keys []string, wts []float64) float64 {
+	pk := append([]string(nil), keys...)
+	pw := append([]float64(nil), wts...)
+	if zk, zw, hit := s.applyFishZoneRoster(ctx, statLoc, pk, pw, c); hit {
+		pk, pw = zk, zw
+	}
+	if qk, qw, hit := s.applyFishPaint(ctx, statLoc, pk, pw, c); hit {
+		pk, pw = qk, qw
+	}
+	return s.baitFirstDenominatorBase(ctx, c, statLoc, pk, pw)
+}
+
 // baitFirstCandidateTable 构造当前点位的四表候选与份额，供落饵整表抽鱼和
 // 三档检查点单档抽鱼复用，保证两处口径完全一致。
-// 返回值 presentSum 是本点位所有会出现的鱼的权重和（含不吃这款饵的鱼），
-// 作为抽鱼概率分母；分子才是会吃饵候选的 Weight×Chance。
+// 返回值 denomBase 是本格在场鱼基准权重和（只叠昼夜），
+// 分子是会吃饵候选的 Weight×Chance。
 func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext, statLoc string, bonus fishingSkillBonus) ([]baitfirst.Candidate, []float64, map[string]baitfirst.Candidate, float64, bool) {
 	if s.DB == nil || statLoc == "" || len(c.baits) == 0 {
 		return nil, nil, nil, 0, false
@@ -258,6 +294,8 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 			return nil, nil, map[string]baitfirst.Candidate{}, 0, true
 		}
 	}
+	// 分母在热点折算前按本格在场鱼计算。
+	denomBase := s.baitFirstPointDenominator(ctx, c, statLoc, keys, wts)
 	if pk, pw, hit := s.applyFishPaint(ctx, statLoc, keys, wts, c); hit {
 		keys, wts = pk, pw
 		if len(keys) == 0 {
@@ -281,16 +319,6 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 	}
 	for i, key := range keys {
 		wts[i] *= s.fishBiteEnvironmentWeight(ctx, key, c)
-	}
-
-	// 概率分母 = 本点位所有会出现的鱼的权重和，必须在食性过滤之前累加：
-	// 鱼都在那里，不吃这款饵的鱼不进候选分子，但仍要撑大分母——吃饵的鱼
-	// 得从其它鱼的缝隙里挤过去。昼夜不在口的鱼也在场，同样计入。
-	presentSum := 0.0
-	for _, w := range wts {
-		if w > 0 && !math.IsNaN(w) && !math.IsInf(w, 0) {
-			presentSum += w
-		}
 	}
 
 	// 会吃这款饵的鱼才进候选分子；污染池已删除，不需要人为凑数。
@@ -324,9 +352,9 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 		byKey[key] = cand
 		cands = append(cands, cand)
 	}
-	// 份额 = 真实点位权重 × 开口率（只作分子）；分母 = 上面算出的 presentSum。
+	// 份额只作分子，分母用 denomBase。
 	shares := baitfirst.NormalizeWeights(cands)
-	return cands, shares, byKey, presentSum, true
+	return cands, shares, byKey, denomBase, true
 }
 
 // baitFirstPickFromPick 把模块抽鱼结果转成服务端预抽记录。
