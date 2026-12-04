@@ -26,7 +26,7 @@ import (
 //     分母 = 本格「满配」鱼获（每条鱼各用自己最适口饵的理论钓获之和），占比反映
 //     这款饵对本格鱼口的覆盖效率。
 //   - 逐游戏小时重算点位权重链（底权重 → 热点零和 → 昼夜生态）与抽鱼命中概率，
-//     分母和判鱼一致：本格全部在场鱼权重和（含不吃这款饵的鱼）；
+//     分母和判鱼一致：本格在场鱼基准权重和 × 昼夜（含不吃这款饵的鱼）；
 //   - 浮钓/底钓按 3 竿、路亚按 1 竿；每条鱼按自己对目标饵的适口档取等待与概率门，
 //     与判鱼「按鱼定档」一致；份额超过分母按必中计；
 //   - 白天/夜里分开累计，不返回杂鱼明细。
@@ -45,22 +45,31 @@ func hotspotExpectPace(tier int, lure bool, paceOn bool, tunables map[string]str
 		}
 		var lo, hi float64
 		if lure {
-			lo, hi = baitDropFloat(tunables["pace_lure_min"], 1.5), baitDropFloat(tunables["pace_lure_max"], 6)
+			lo = 1.5
+			hi = math.Min(6, baitDropFloat(tunables["bite_delay_lure_max"], 6))
 		} else {
 			lo, hi = baitDropFloat(tunables["bite_delay_min"], 6), baitDropFloat(tunables["bite_delay_max"], 20)
 		}
 		return (lo + hi) / 2 * baitDropFloat(tunables["bite_delay_scale"], 1), 1
 	}
 	if lure {
-		lo := baitDropFloat(tunables["pace_lure_min"], 1.5)
-		hi := baitDropFloat(tunables["pace_lure_max"], 6)
+		var lo, hi float64
 		switch tier {
 		case baitfirst.TierGood:
+			lo = math.Max(1.5, baitDropFloat(tunables["pace_lure_min"], 1.5))
+			hi = math.Min(baitDropFloat(tunables["pace_lure_max"], 6), math.Min(6, baitDropFloat(tunables["bite_delay_lure_max"], 6)))
 			prob = baitDropFloat(tunables["pace_lure_prob_good"], 1)
 		case baitfirst.TierMid:
+			lo = baitDropFloat(tunables["pace_lure_mid_min"], 10)
+			hi = baitDropFloat(tunables["pace_lure_mid_max"], 60)
 			prob = baitDropFloat(tunables["pace_lure_prob_mid"], 0.5)
 		default:
+			lo = baitDropFloat(tunables["pace_lure_bad_min"], 20)
+			hi = baitDropFloat(tunables["pace_lure_bad_max"], 60)
 			prob = baitDropFloat(tunables["pace_lure_prob_bad"], 0.12)
+		}
+		if hi < lo {
+			hi = lo
 		}
 		return (lo + hi) / 2, baitDropClamp(prob, 0, 1)
 	}

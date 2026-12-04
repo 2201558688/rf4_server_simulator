@@ -25,6 +25,24 @@ func TestBaitFirstChanceUsesBaseActivityAndHappyHour(t *testing.T) {
 	}
 }
 
+func TestBaitFirstActivityUsesWeatherWhenEcologyOff(t *testing.T) {
+	s, _ := seedBaitRuleTest(t)
+	setBaitRuleTunable(t, s, "fish_weather_enabled", "1")
+	setBaitRuleTunable(t, s, "fish_ecology_enabled", "0")
+	c := fishRollContext{
+		now: weatherTimeAt(12), weather: weatherActivitySample(fishingWeatherThunderstorm, 22), rigType: 12,
+		cache: newFishingRollCache(),
+	}
+	want := s.weatherFishActivity("c.roach", c)
+	if want >= 1 {
+		t.Fatalf("fixture does not produce adverse weather: activity=%v", want)
+	}
+	got := s.baitFirstBaseActivity(context.Background(), c, "c.roach")
+	if math.Abs(got-want) > 1e-9 {
+		t.Fatalf("weather activity lost when ecology is off: got=%v want=%v", got, want)
+	}
+}
+
 func TestBaitFirstCandidateTableAppliesDielOnceInNumerator(t *testing.T) {
 	// 同一组鱼只改昼夜曲线（全 1 → 全 0.5），分子份额与分母都精确减半。
 	run := func(curve string) (map[string]float64, float64) {

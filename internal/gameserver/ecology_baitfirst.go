@@ -529,11 +529,15 @@ func (s *Server) advanceBaitFirstCheckpointLocked(sess *Session, st *FishState, 
 
 // baitFirstBaseActivity 返回鱼种自身的基础活跃度，供开口率使用。
 func (s *Server) baitFirstBaseActivity(ctx context.Context, c fishRollContext, fishKey string) float64 {
-	if s.tunableF("fish_ecology_enabled", 0) != 1 {
-		return 1
+	if s.tunableF("fish_ecology_enabled", 0) == 1 {
+		p := s.cachedFishEcology(ctx, c, fishKey)
+		return clampFloat(p.Activity, 0, 1)
 	}
-	p := s.cachedFishEcology(ctx, c, fishKey)
-	return clampFloat(p.Activity, 0, 1)
+	// 生态关闭时仍要保留独立的天气与温度鱼口开关。
+	if s.tunableF("fish_weather_enabled", 0) == 1 {
+		return s.weatherFishActivity(fishKey, c)
+	}
+	return 1
 }
 
 func primaryBaitID(baits []string) string {
