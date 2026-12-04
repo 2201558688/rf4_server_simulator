@@ -287,8 +287,9 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 	//   点位底权重（roster/override/paint）→ 手涂热点零和聚团 → 环境咬钩意愿。
 	// suppress / inhibit / 污染池已废弃。
 	x, z := (float64(gx)+0.5)*paint.CellM, (float64(gz)+0.5)*paint.CellM
-	// denomBase 为本格在场鱼基准权重和（手涂后、热点前）× 昼夜。
-	denomBase := 0.0
+	// denomBase 为本格在场鱼基准权重和（手涂后、热点前）× 昼夜，与判鱼共用同一求和函数。
+	denomKeys := make([]string, 0, len(roster))
+	denomWts := make([]float64, 0, len(roster))
 	envBase := make(map[string]float64, len(roster))
 	hotspotFactor := map[string]float64{}
 	hotspotActive := map[string]bool{}
@@ -312,13 +313,9 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 		if base <= 0 || math.IsNaN(base) || math.IsInf(base, 0) {
 			continue
 		}
-		// 分母基准在热点折算前累加，只叠昼夜。
-		ecoRow := ecology[key]
-		if ecologyOn && ecoRow.enabled {
-			denomBase += base * gameserver.ExportedFishDielWeight(key, hour, ecoRow.dielCurve, ecoRow.dielMask)
-		} else {
-			denomBase += base
-		}
+		// 分母基准在热点折算前收集，随后与判鱼共用同一函数按昼夜求和。
+		denomKeys = append(denomKeys, key)
+		denomWts = append(denomWts, base)
 
 		// 热点零和折算：热区内格 ×hotFactor，其余 ×coldFactor，总量守恒。
 		if zoneOn && hasPaint && p.ZoneEnabled && len(p.ZoneCells) > 0 {
@@ -349,6 +346,13 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 			envBase[key] = base
 		}
 	}
+	denomBase := gameserver.ExportedBaitFirstDenomSum(denomKeys, denomWts, func(key string) float64 {
+		if !ecologyOn {
+			return 1
+		}
+		row := ecology[key]
+		return gameserver.ExportedFishDielWeight(key, hour, row.dielCurve, row.dielMask)
+	})
 
 	// companion 证据与官服渔获占比共同决定好/中/差档，顺序与 baitFirstTier 一致。
 	evidence := map[string][]baitDropEvidence{}

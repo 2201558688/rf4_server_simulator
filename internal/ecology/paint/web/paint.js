@@ -138,9 +138,9 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     baitPage: { cat: 0, sub: 0, q: '', items: [], categories: [], loading: false, selected: null },
     // 鱼情浮框：view=cell 点位全部鱼 / bait 该饵的鱼 / fish 该鱼的适口饵排名。
     inspect: { open: false, gx: 0, gz: 0, view: 'cell', bait: '', baitName: '', fishKey: '', fishName: '',
-      cat: 0, sub: 0, rows: [], loading: false, hour: 0, zoneOn: false, denomFloor: 0, denom: 0,
+      cat: 0, sub: 0, rows: [], loading: false, hour: 0, zoneOn: false, denomFloor: 0, denom: 0, denomBase: 0,
       presentWeight: 0, totalWeight: 0, pointWeight: 0, total: 0, active: false,
-      expect: null, expectSeq: 0,
+      expect: null, expectSeq: 0, expectOpen: false, helpOpen: false,
       pos: null, drag: null },
   };
   setLeaveGuard(() => S.dirty || S.waterDirty);
@@ -974,6 +974,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
       ins.active = !!d.active;
       ins.denomFloor = Number(d.denom_floor) || 0;
       ins.denom = Number(d.denom) || 0;
+      ins.denomBase = Number(d.denom_base) || 0;
       ins.presentWeight = Number(d.present_weight) || 0;
       ins.totalWeight = Number(d.total_weight) || 0;
       ins.pointWeight = Number(d.point_weight) || 0;
@@ -1035,6 +1036,15 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         h('span', { class: 'muted small', text: `${n} ${unit}` })),
       h('div', { style: { height: '3px', background: inspectTierColors[tier], borderRadius: '2px', margin: '6px 0 8px' } }));
   }
+  // 浮框内的收纳块：默认收起，展开状态存在 S.inspect（重渲染时保留）。
+  function foldBlock(title, openKey, body) {
+    const d = h('details', { style: { margin: '6px 12px 0', border: '1px solid var(--line)', borderRadius: '8px', background: 'var(--surface-2)' },
+      open: S.inspect[openKey] || null,
+      ontoggle: (e) => { S.inspect[openKey] = e.currentTarget.open; } });
+    d.append(h('summary', { style: { cursor: 'pointer', padding: '7px 10px', fontSize: '12px', color: 'var(--muted)' } }, title));
+    d.append(h('div', { style: { padding: '0 10px 8px' } }, body));
+    return d;
+  }
   function renderInspect() {
     const ins = S.inspect;
     const title = ins.view === 'fish'
@@ -1047,10 +1057,11 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
       h('b', { class: 'grow', text: title }),
       h('button', { type: 'button', class: 'btn ghost sm', title: '关闭鱼情浮框', 'aria-label': '关闭鱼情浮框', style: { padding: '0 8px' },
         onpointerdown: (e) => e.stopPropagation(), onclick: closeInspect }, svg(SVG.close, 15)));
-    // 常驻信息：格子中心映射坐标 + 本格全部鱼的真实权重总和。
+    // 常驻信息：格子中心映射坐标 + 判鱼概率分母 + 诊断用真实权重和。
     const info = h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', padding: '6px 12px', borderBottom: '1px solid var(--line)' } },
       badge(inspectCellLabel()),
-      badge(`总真实权重 ${fmtW(ins.presentWeight)}`),
+      badge(`概率分母 ${fmtW(ins.denom)}`),
+      badge(`诊断真实权重 ${fmtW(ins.presentWeight)}`),
       ins.view === 'fish' ? badge(`本鱼权重 ${fmtW(ins.pointWeight)}`) : null,
       badge(`世界 ${ins.hour} 时`));
     // 查询上下文：删掉鱼饵即可回到「本格全部鱼」。
@@ -1070,15 +1081,16 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     }
     const ctx = h('div', { class: 'row', style: { gap: '6px', alignItems: 'center', padding: '6px 12px', flexWrap: 'wrap', background: 'var(--surface-2)' } }, ...ctxChildren);
 
-    // 浮框顶部：当前查询格的一昼夜鱼获预期。鱼种视角=这条鱼，鱼饵视角=这款饵。
+    // 一昼夜鱼获预期与口径说明都收进可展开的收纳，默认收起，让饵效统计占满浮框。
     // 逐格独立计算，不列杂鱼；点热点格、非热点格、活动区外格会得到各自的数值。
-    let expectCard = null;
+    let expectFold = null;
     if (ins.view === 'fish' || ins.view === 'bait') {
       const isFish = ins.view === 'fish';
       const exp = ins.expect;
       if (!exp) {
-        expectCard = h('div', { class: 'muted small', style: { padding: '8px 12px 0' },
-          text: isFish ? '正在估算这条鱼在本格的一昼夜鱼获…' : '正在估算这款饵在本格的一昼夜鱼获…' });
+        expectFold = foldBlock('一昼夜鱼获预期（本格）', 'expectOpen',
+          h('div', { class: 'muted small', style: { padding: '4px 0 0' },
+            text: isFish ? '正在估算这条鱼在本格的一昼夜鱼获…' : '正在估算这款饵在本格的一昼夜鱼获…' }));
       } else if (exp.ok) {
         const segLine = (label, seg) => h('div', { style: { flex: '1', minWidth: '126px' } },
           h('div', { class: 'muted small', text: `${label} ${seg.hours}h` }),
@@ -1087,17 +1099,16 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         const detail = isFish
           ? `本格${exp.cell_in_hotspot ? `在该鱼热点区（${exp.zone_cells} 格、实际倍率 ${exp.effective_boost}、零和因子 ×${exp.cell_factor}）` : '不在该鱼热点区'}；目标饵 ${exp.bait_name || exp.bait}`
           : `本格${exp.cell_in_hotspot ? `命中 ${exp.zone_cells} 条鱼的热点区` : '不在热点区'}；按好饵档等待节奏`;
-        expectCard = h('div', { style: { margin: '8px 12px 0', padding: '8px 10px', borderRadius: '8px', background: 'var(--surface-2)', border: '1px solid var(--line)' } },
-          h('div', { class: 'row', style: { justifyContent: 'space-between', alignItems: 'baseline', gap: '6px' } },
-            h('b', { text: '一昼夜鱼获预期（本格）' }),
-            h('span', { class: 'muted small', text: `${targetName} · ${exp.method} ${exp.rods}竿 · ${n1(exp.cycle_sec)}s/轮` })),
-          h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap', marginTop: '6px' } },
-            segLine('白天', exp.day), segLine('夜间', exp.night),
-            h('div', { style: { flex: '1', minWidth: '126px' } },
-              h('div', { class: 'muted small', text: '全天合计' }),
-              h('div', { class: 'mono', text: `${n1(exp.all.target)} / ${n1(exp.all.total)} 条 · ${n1(exp.all.share_pct)}%` }))),
-          h('div', { class: 'muted', style: { fontSize: '11px', marginTop: '5px' },
-            text: `按格 (${exp.cell[0]},${exp.cell[1]})：${detail}；无窝料，含溜鱼/换饵约 18 秒。${exp.note || ''}` }));
+        expectFold = foldBlock(`一昼夜鱼获预期 · ${targetName}`, 'expectOpen',
+          h('div', { style: { paddingTop: '6px' } },
+            h('div', { class: 'muted small', text: `${exp.method} ${exp.rods}竿 · ${n1(exp.cycle_sec)}s/轮` }),
+            h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap', marginTop: '6px' } },
+              segLine('白天', exp.day), segLine('夜间', exp.night),
+              h('div', { style: { flex: '1', minWidth: '126px' } },
+                h('div', { class: 'muted small', text: '全天合计' }),
+                h('div', { class: 'mono', text: `${n1(exp.all.target)} / ${n1(exp.all.total)} 条 · ${n1(exp.all.share_pct)}%` }))),
+            h('div', { class: 'muted', style: { fontSize: '11px', marginTop: '5px' },
+              text: `按格 (${exp.cell[0]},${exp.cell[1]})：${detail}；无窝料，含溜鱼/换饵约 18 秒。${exp.note || ''}` })));
       }
     }
 
@@ -1147,14 +1158,16 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     const list = h('div', { style: { overflow: 'auto', flex: '1', minHeight: 0, margin: '8px 12px' } }, ...items);
     let helpText;
     if (ins.view === 'fish') {
-      helpText = `顶部一昼夜鱼获预期 = 这条鱼在本格用好饵、持续守竿的粗估：浮/底钓按 3 竿、路亚 1 竿，白天夜里分开，占比 = 本鱼预期条数 ÷ 用同款饵在本格钓到的全部鱼预期条数（不列杂鱼）。换格会按该格自己的权重/水深/热点重算：非热点格也可能有鱼，活动区外或不在场的鱼该格为 0。下面的适口饵排名按好/中/差三档；「饵强度」是「鱼饵偏好 → 鱼的习性（按类）」里的食性数值（拟饵/蠕虫/饵鱼/煮饵/植物/甲壳），不是倍率；档位系数 ×1＝规则允许或官服高频，×0.6＝玩家实测常用，×0.1＝同类白名单/保底，只用于算抽中比例 = 该饵对这条鱼的有效权重 ÷ 本格全部在场鱼权重 ${fmtW(ins.denom)}。`;
+      helpText = `顶部一昼夜鱼获预期 = 这条鱼在本格用好饵、持续守竿的粗估：浮/底钓按 3 竿、路亚 1 竿，白天夜里分开，占比 = 本鱼预期条数 ÷ 用同款饵在本格钓到的全部鱼预期条数（不列杂鱼）。换格会按该格自己的权重/水深/热点重算：非热点格也可能有鱼，活动区外或不在场的鱼该格为 0。下面的适口饵排名按好/中/差三档；「饵强度」是「鱼饵偏好 → 鱼的习性（按类）」里的食性数值（拟饵/蠕虫/饵鱼/煮饵/植物/甲壳），不是倍率；档位系数 ×1＝规则允许或官服高频，×0.6＝玩家实测常用，×0.1＝同类白名单/保底，抽中比例 = 该饵对这条鱼的有效权重 ÷ 概率分母 ${fmtW(ins.denom)}（本格在场鱼基准权重和 × 昼夜，含不吃这款饵的鱼）。`;
     } else if (ins.view === 'bait') {
-      helpText = `顶部一昼夜鱼获预期 = 用这款饵在本格、持续守竿的粗估：浮/底钓按 3 竿、路亚 1 竿，白天夜里分开，占比 = 这款饵钓获 ÷ 本格满配钓获（每条鱼各用自己最适口饵的上限），不列杂鱼。换格会按该格自己的权重/水深/热点重算。分母 ${fmtW(ins.denom)} = 本格全部在场鱼真实权重 ${fmtW(ins.presentWeight)}，吃这款饵的有效权重 ${fmtW(ins.totalWeight)}。`;
+      helpText = `顶部一昼夜鱼获预期 = 用这款饵在本格、持续守竿的粗估：浮/底钓按 3 竿、路亚 1 竿，白天夜里分开，占比 = 这款饵钓获 ÷ 本格满配钓获（每条鱼各用自己最适口饵的上限），不列杂鱼。换格会按该格自己的权重/水深/热点重算。分母 ${fmtW(ins.denom)} = 本格在场鱼基准权重和 ${fmtW(ins.denomBase)} × 昼夜（含不吃这款饵的鱼；热点/钓点/环境/食性只改分子）${ins.denomFloor > 0 ? `，不足下限 ${fmtW(ins.denomFloor)} 时按下限算` : '（下限开关关闭）'}；吃这款饵的有效权重 ${fmtW(ins.totalWeight)}，本格真实权重 ${fmtW(ins.presentWeight)} 只作诊断。`;
     } else {
-      helpText = `权重已按此刻天气/温度/昼夜修正；分母 ${fmtW(ins.denom)} = 本格全部在场鱼真实权重 ${fmtW(ins.presentWeight)}${ins.denomFloor > 0 ? `，下限 ${fmtW(ins.denomFloor)}` : '（下限开关关闭）'}。未选饵时展示本格所有在场的鱼，鱼都在场，吃饵的鱼要从其它鱼的缝隙里挤过去。${ins.rows.some((r) => r.active) ? ' 带「热点区」标记的鱼已按零和折算：倍率受「非热点格权重不低于 1」上限截断，所以热点格权重会出现两位小数，非热点格最低仍保留 ≥1。' : ''}`;
+      helpText = `表中权重已按此刻天气/温度/昼夜/热点修正（只作分子）；分母 ${fmtW(ins.denom)} = 本格在场鱼基准权重和 ${fmtW(ins.denomBase)} × 昼夜（含不吃这款饵的鱼），${ins.denomFloor > 0 ? `下限 ${fmtW(ins.denomFloor)}` : '下限开关关闭'}，本格真实权重 ${fmtW(ins.presentWeight)} 只作诊断。鱼都在场，吃饵的鱼要从其它鱼的缝隙里挤过去。${ins.rows.some((r) => r.active) ? ' 带「热点区」标记的鱼已按零和折算：倍率受「非热点格权重不低于 1」上限截断，所以热点格权重会出现两位小数，非热点格最低仍保留 ≥1。' : ''}`;
     }
-    const help = h('div', { class: 'help', style: { padding: '0 12px 10px' }, text: helpText });
-    inspectBox.replaceChildren(...[head, info, ctx, expectCard, list, help].filter(Boolean));
+    const help = foldBlock('口径说明（分母 / 权重 / 档位）', 'helpOpen',
+      h('div', { class: 'help', text: helpText }));
+    // 饵效统计列表紧随查询上下文，优先占满浮框；鱼获预期与说明收在下方收纳里。
+    inspectBox.replaceChildren(...[head, info, ctx, list, expectFold, help].filter(Boolean));
   }
   // 用鼠标箭头 / 鱼情工具点格，或从右侧拖饵到地图格：打开同一个浮框。
   async function queryCell(gx, gz, baitOverride) {
@@ -1551,7 +1564,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         } }));
       zoneSec.replaceChildren(
         h('div', { class: 'zsec-title' }, '热点区（生态聚团）'),
-        h('div', { class: 'help', text: '生态化发鱼分两层：①零和恒定控制——基础权重经手涂热点、窝料各做一次零和搬运，总权重（抽象鱼数）守恒；②实际鱼权重——拿零和结果叠钓点、天气、水温、昼夜、拟饵等，得到落饵点真实在场的鱼，再按食性分档抽吃饵鱼。环境只改咬钩意愿，不参与第一层、不改鱼的位置；热点唯一来源是画笔手涂格，无自动选块/重掷。' }),
+        h('div', { class: 'help', text: '生态化发鱼分两层：①零和恒定控制——基础权重经手涂热点、窝料各做一次零和搬运，总权重（抽象鱼数）守恒；②实际鱼权重——拿零和结果叠钓点、天气、水温、昼夜、拟饵等，得到落饵点真实在场的鱼，再按食性分档抽吃饵鱼。环境只改咬钩意愿，不参与第一层、不改鱼的位置；热点唯一来源是画笔手涂格，无自动选块/重掷。概率分母只取本格在场鱼的基准权重和 × 昼夜，上述两层折算只改分子。' }),
         h('div', { class: 'field' }, h('label', { class: 'muted small' },
           h('input', { type: 'checkbox', checked: on('bait_first_roll_enabled', 0), onchange: (e) => setZoneTunable('bait_first_roll_enabled', e.target.checked ? '1' : '0') }), ' 启用饵优先发鱼链（默认关闭）')),
         h('div', { class: 'field' }, h('label', { class: 'muted small' },
@@ -1560,7 +1573,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         h('div', { class: 'field', style: { marginTop: '8px' } }, h('label', { class: 'muted small' },
           h('input', { type: 'checkbox', checked: on('bait_first_denom_floor_enabled', 0), onchange: (e) => setZoneTunable('bait_first_denom_floor_enabled', e.target.checked ? '1' : '0') }), ' 启用总权重下限（默认关闭）')),
         numRow('bait_first_denom_floor', '总权重下限（默认 124，需先开启开关）', 1, 100000, 1, 124),
-        h('div', { class: 'help', text: '饵优先发鱼链默认关闭，确认迁移、区域名册和鱼口门都符合预期后再开启。默认热点倍率按 (水域,鱼种) 权重稀有度分档：1–5 极其罕见×3、6–12 罕见×6、13+ 普通×12；查不到时按兜底值，单鱼可在上方属性栏手改且分档标签不变。已有热点区时倍率动态封顶，保证非热点格权重不低于 1，判鱼折算也按同一口径截断。区域鱼热点须至少留 1 格活动区在热点之外；全域鱼热点落在已涂水域内（水域更新会裁掉水外热点）。概率分母是落饵点全部在场鱼的权重和（含不吃这款饵的鱼），分子才是吃饵鱼份额；总权重下限默认关闭，开启后分母不足下限时按下限算，模拟鱼少区域鱼口下降。' }));
+        h('div', { class: 'help', text: '饵优先发鱼链默认关闭，确认迁移、区域名册和鱼口门都符合预期后再开启。默认热点倍率按 (水域,鱼种) 权重稀有度分档：1–5 极其罕见×3、6–12 罕见×6、13+ 普通×12；查不到时按兜底值，单鱼可在上方属性栏手改且分档标签不变。已有热点区时倍率动态封顶，保证非热点格权重不低于 1，判鱼折算也按同一口径截断。区域鱼热点须至少留 1 格活动区在热点之外；全域鱼热点落在已涂水域内（水域更新会裁掉水外热点）。概率分母是本格在场鱼的基准权重和（手涂筛选后、热点之前）× 昼夜，含不吃这款饵的鱼；热点/窝料/钓点/环境/食性折算只改分子，不改分母。总权重下限默认关闭，开启后分母不足下限时按下限算，模拟鱼少区域鱼口下降。' }));
     };
     refreshZoneSec = drawZoneSec;
     loadZoneTunables = () => {
@@ -1734,10 +1747,10 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
           callout('info', h('div', { style: { display: 'grid', gap: '6px' } },
             h('div', { text: `① 权重：只有基础权重有上限 1–${W_MAX}，输入框直接填数，越高这条鱼越多（地图透明度 1→alpha 21、${W_MAX}→alpha 150）；热点倍率无固定上限但有动态上限——涂热点或调倍率都必须保证非热点格折算后权重不低于 1，超了就会被拦下并提示。热点权重 = 基础权重 × 生效倍率，是只读结果、不是独立参数；默认倍率按稀有度分档：极其罕见×3、罕见×6、普通×12；没有热点区的鱼显示 1，手改过的倍率会保留并照常参与计算。` }),
             h('div', { text: '② 涂色：左侧切「活动区画笔 / 热点区画笔」——活动区涂这条鱼在哪些格出鱼（自动切区域模式），热点区涂零和聚团格；橡皮作用对象跟随当前画笔。先选鱼再涂，多选时各鱼按自己的基础权重落格；描窄河沟可切「单格」。' }),
-            h('div', { text: '③ 生态口径：第一层是基础权重经手涂热点与窝料的零和搬运，总权重（抽象鱼数）守恒、不造鱼；第二层拿零和结果叠钓点/天气/水温/昼夜/拟饵，得到落饵点真实在场的鱼，再按食性分档抽吃饵鱼。环境只改咬钩意愿不改鱼的位置；概率分母是落饵点全部在场鱼的权重和（含不吃这款饵的鱼），分子才是吃饵鱼份额。' }),
+            h('div', { text: '③ 生态口径：第一层是基础权重经手涂热点与窝料的零和搬运，总权重（抽象鱼数）守恒、不造鱼；第二层拿零和结果叠钓点/天气/水温/昼夜/拟饵，得到落饵点真实在场的鱼，再按食性分档抽吃饵鱼。环境只改咬钩意愿不改鱼的位置；概率分母只取本格在场鱼的基准权重和 × 昼夜（含不吃这款饵的鱼），这两层折算只改分子不改分母。' }),
             h('div', { text: '④ 热点规则：区域鱼热点只能涂在自己的活动区内，且至少留 1 格活动区在热点之外；全域/深水鱼热点只能涂在已涂水域格（水域更新会裁掉水外热点）。每条鱼可单独开关热点、单独改倍率。' }),
             h('div', { text: '⑤ 点位与分组：白心黑环是每条鱼自身的官服证据点位，纯视觉提示、不与同科共享、不参与排布。鱼列表「分组」把同科鱼归到一起：同组共用涂色格与热点格，拆组只清归属不清数据，新组员自动继承组内数据。' }),
-            h('div', { text: '⑥ 鱼情查询：左侧鼠标箭头默认选中。右侧切「鱼种」页选一条鱼、或切「鱼饵」页筛出并选一款饵，再用箭头点地图上的有效水域格，即打开可拖动的鱼情浮框——选鱼时按好/中/差三档列出这条鱼在该格会吃的所有饵（含饵效强度、证据等级、官服占比、真实权重与抽中比例）；选饵时列出该饵在该格的适口鱼；都没选则展示本格全部在场鱼及真实权重。鱼饵条目也能直接拖到地图格、或拖到已打开的浮框里直接刷新；浮框里可删除鱼饵恢复点位鱼展示。浮框顶部常显格子映射坐标与本格总真实权重，可关闭、可拖动避让。' }),
+            h('div', { text: '⑥ 鱼情查询：左侧鼠标箭头默认选中。右侧切「鱼种」页选一条鱼、或切「鱼饵」页筛出并选一款饵，再用箭头点地图上的有效水域格，即打开可拖动的鱼情浮框——选鱼时按好/中/差三档列出这条鱼在该格会吃的所有饵（含饵效强度、证据等级、官服占比、真实权重与抽中比例）；选饵时列出该饵在该格的适口鱼；都没选则展示本格全部在场鱼及真实权重。鱼饵条目也能直接拖到地图格、或拖到已打开的浮框里直接刷新；浮框里可删除鱼饵恢复点位鱼展示。浮框顶部常显格子映射坐标、判鱼概率分母与本格真实权重（仅诊断），可关闭、可拖动避让。' }),
             h('div', { text: '⑦ 保存与交换：涂色/权重/热点/分组/点位/参数任何改动都会自动写库并让浮框重算，右侧「保存」只是离开页面时的兜底。「导出 JSON」写到 ref/fish_paint，「导入 JSON」用本地文件覆盖本图配置（兼容旧格式）。' }),
           )));
       // 页签直接在右侧栏顶部自绘：不依赖通用 .tabs 样式，保证「鱼饵」始终可见可点。
