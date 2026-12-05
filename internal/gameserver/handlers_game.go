@@ -1394,7 +1394,7 @@ func hFishingPull(ctx *Ctx) ([]byte, bool) {
 		srv.paceLureActionRearm(ctx.Sess, st)
 	}
 	if needsConfirmation && nibble {
-		finishNibbleHook(ctx, st, pending, gear, castActive, resolved)
+		finishNibbleHook(ctx, st, pending, gear)
 		ctx.Log.Info("14/9 海钓嘬饵未中钩，重新排鱼", "rod", shortGUID(gear),
 			"fish", shortGUID(pending.FishGUID), "species", pending.Species)
 		return nil, true
@@ -1499,7 +1499,7 @@ func hFishingHooked(ctx *Ctx) ([]byte, bool) {
 	}
 	ctx.Log.Info("14/11 中鱼", "rod", shortGUID(gear), "fish", shortGUID(fishGUID), "species", species, "was_hooked", wasHooked)
 	if nibble {
-		finishNibbleHook(ctx, st, pending, gear, castActive, resolved)
+		finishNibbleHook(ctx, st, pending, gear)
 		ctx.Log.Info("14/11 嘬饵未中钩，重新排鱼", "fish", shortGUID(fishGUID), "species", species)
 		return nil, true
 	}
@@ -1550,7 +1550,7 @@ func hFishingHooked(ctx *Ctx) ([]byte, bool) {
 
 // finishNibbleHook 统一普通与海钓的嘬饵失败收尾：轻耗一份饵，
 // 清掉本轮鱼实体并重新跑一次咬口调度。
-func finishNibbleHook(ctx *Ctx, st *FishState, pending *RolledFish, gear string, castActive, resolved bool) {
+func finishNibbleHook(ctx *Ctx, st *FishState, pending *RolledFish, gear string) {
 	srv := ctx.Sess.Srv
 	if pending != nil {
 		pending.HookConfirmed = false
@@ -1567,7 +1567,8 @@ func finishNibbleHook(ctx *Ctx, st *FishState, pending *RolledFish, gear string,
 		}
 	}
 	st.mu.Lock()
-	if st.Pending == pending {
+	// 抢跑的 14/12 可能已清 Pending；PushSent/pushing 残留会挡住排竿守卫，一并清掉。
+	if st.Pending == pending || st.Pending == nil {
 		st.Pending = nil
 		st.PushSent = false
 		st.Hooked = false
@@ -1578,9 +1579,17 @@ func finishNibbleHook(ctx *Ctx, st *FishState, pending *RolledFish, gear string,
 	if st.pushing == pending {
 		st.pushing = nil
 	}
+	// 判据取锁内实时状态并与排竿守卫对齐，避免状态清了却没排上 timer 的半死态。
+	// Pending==nil 已经蕴含 completedCatchPending(st)==false（该函数要求 Pending!=nil），
+	// 所以这里不再重复判断；PushSent 同理不再是独立轴——上面的清状态块已把
+	// Pending==nil 时的 PushSent 清回 false，残留的 PushSent 必须交给重排自愈。
+	needReschedule := st.CastActive && st.Pending == nil && st.pushing == nil
 	st.mu.Unlock()
-	if castActive && !resolved {
-		srv.scheduleBiteState(ctx.Sess, st, false, false)
+	if needReschedule && !srv.scheduleBiteState(ctx.Sess, st, false, false) {
+		ctx.Log.Warn("嘬饵否决后补排咬钩被拒，尝试自愈 arm", "rod", shortGUID(gear))
+		if !srv.rescueRejectedBiteSchedule(ctx.Sess, st) {
+			ctx.Log.Warn("嘬饵否决自愈 arm 也被守卫挡下，交巡检兜底", "rod", shortGUID(gear))
+		}
 	}
 }
 
@@ -1671,6 +1680,15 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 		return nil, true
 	}
 	if f0 == 6 {
+		// 与 f0=3/5、f0=1/2/8 同构：Pending 已空说明这是离场之后的迟到回执
+		// （典型：14/15 推鱼离场后客户端补报实体状态）。此时绝不能置 PushSent——
+		// Pending=nil + PushSent=true 是判鱼、排竿、巡检三处守卫都不接受的非法组合，
+		// 整竿会永久静默。
+		if st.Pending == nil {
+			st.mu.Unlock()
+			ctx.Log.Info("14/12 无在途鱼，按离场回执忽略", "f0", f0, "reported", shortGUID(reported))
+			return nil, true
+		}
 		st.cancelPendingTimerLocked()
 		st.PushSent = true
 		st.mu.Unlock()
@@ -1708,7 +1726,7 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 	if f0 == 1 || f0 == 2 || f0 == 8 {
 		// 实机日志确认：1/2/8 会在鱼未中钩、钓组仍在水中时上报。
 		// 它们不代表收竿、断线或钓组离水；
-		// 旧逻辑把 CastActive 一并清掉，导致饵仍在水中却永远不再派鱼。
+		// 本分支不得清 CastActive/InWater（旧逻辑曾在此哑火）。
 		// 只清理当前鱼，并在同一水中钓组上重新安排下一次判鱼；
 		// 路亚脱钩同样重新排鱼，收线途中仍可能再次咬钩。
 		//
@@ -1720,6 +1738,13 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 		// 危险累计掷骰失败 → f0=2（真脱钩）；f0=8 试探窗口。
 		// 是否真脱钩 = 服务端 14/11 中鱼确认（st.Hooked）且 f0≠1。
 		// 注意 f0=7 是「无钓组」终态（docs/analysis-fishing-chain-2026-11-07.md），不在此分支。
+		// 与 f0=3/5 分支一致：Pending 已空说明这是 14/15 的迟到离场回执，
+		// 不得取消 finishNibbleHook 刚 arm 的 timer，否则整竿停摆。
+		if st.Pending == nil {
+			st.mu.Unlock()
+			ctx.Log.Info("14/12 无在途鱼，按离场回执忽略", "f0", f0, "reported", shortGUID(reported))
+			return nil, true
+		}
 		st.cancelBiteTimerLocked()
 		pending := st.Pending
 		alreadyResolved := st.Resolved
@@ -1773,8 +1798,11 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 			srv.repushPromotedAfterTakeover(ctx.Sess, st)
 			return nil, true
 		}
-		if castActive && inWater {
-			srv.scheduleBiteState(ctx.Sess, st, false, false)
+		if castActive && inWater && !srv.scheduleBiteState(ctx.Sess, st, false, false) {
+			ctx.Log.Warn("14/12 离场后补排咬钩被拒，尝试自愈 arm", "rod", shortGUID(rodGUID))
+			if !srv.rescueRejectedBiteSchedule(ctx.Sess, st) {
+				ctx.Log.Warn("14/12 离场自愈 arm 也被守卫挡下，交巡检兜底", "rod", shortGUID(rodGUID))
+			}
 		}
 		return nil, true
 	}
