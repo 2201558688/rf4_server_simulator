@@ -691,12 +691,20 @@ func assertCastAchievements(t *testing.T, srv *Server, uid int64, castM float64)
 // 这个不对称是「下限判定 + 上界钳制」的必然结果，不是疏漏：资格任务只问
 // 「是否抛够 30 m」，伪造值并没有让玩家绕过经验门槛（5402 仍需 ≥10000 XP 的
 // 鱼）。本用例把两侧行为都锁住，避免以后有人以其中一侧为准去改另一侧。
+//
+// 关键设计：必须断言「采信值本身」而不只是关系式。该夹具的模型上限 rigMax≈31m，
+// 若只断言 castM >= 30，即使 hCast 退回收口（1.3×31 被截成 31.08，仍然 >= 30），
+// 用例也照样通过——起不到守护作用。因此这里同时锁定采信值等于上报值。
 func TestCastOverMaxRequestedCountsForQualification(t *testing.T) {
 	srv, _ := newRigTestServer(t)
 	rodGUID, rigMax, sess := newOverMaxCastRig(t, srv)
 
-	// 客户端真实远投（1.3 倍模型上限）应计入 5402 的距离条件。
+	// 客户端真实远投（1.3 倍模型上限）应原样采信，而不是被模型值截断。
+	want := rigMax * 1.3
 	castM := castOverMaxRequest(t, srv, sess, rodGUID, rigMax, 1.3)
+	if math.Abs(castM-want) > 1e-3 {
+		t.Fatalf("客户端上报 %.2f m 应被原样采信，实得 %.2f（收口已回退？）", want, castM)
+	}
 	if castM < 30 {
 		t.Fatalf("前置条件：采信距离 %.2f 应 ≥ 30 m", castM)
 	}
@@ -724,8 +732,9 @@ func TestCastOverMaxRequestedInvalidInputQualificationBoundary(t *testing.T) {
 		t.Fatalf("超大值应压到物理上限 %.0f，实得 %g", maxCastDistanceM, castM)
 	}
 	rule := findCastDistanceRule(t, 5402)
-	// 钳制后恰好等于上限：成就侧 1000-1004（30..100 m）因 100 < 150 仍解锁，
-	// 精确值由 assertCastAchievements 逐档校验；资格侧 150 >= 30 同样成立。
+	// 钳制后恰好等于上限 150：成就侧 castOver 是开区间（> m 且 < 150），
+	// 1000-1004 四档（30/45/60/80/100）都满足 > m 且 100 < 150，故全部解锁；
+	// 精确判定由 assertCastAchievements 逐档校验。资格侧 150 >= 30 同样成立。
 	assertCastAchievements(t, srv, sess.Userid, castM)
 	ev := qualificationEvent{Kind: qevFishLanded, CatchGUID: "qual-fake",
 		Species: "midori_g", RodType: rodTypeMatch, CastM: castM, XP: 20000}
