@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -2248,41 +2249,73 @@ func (s *Server) grantPremiumBundleTx(ctx context.Context, tx *sql.Tx, uid int64
 
 // bundlePurchaseKey 记录某玩家在某地图已购买过捆绑包（含附赠物品）。
 // 请求级幂等仍由全局请求回执负责；这个键只阻止同一地图重复扣款/重复发奖。
-// 三档共用同一份清单，因此按地图而不是按价格记账：买过任意一档后，同一地图
-// 的其它档不再叠加发放。末尾固定 done 后缀，避免删档清理的 `%:<uid>` 把
-// 地图键尾误认成他人 uid。
+// 值记录已购档的价格，用于区分「同档重试」与「清单不同的跨档补买」。
+// 末尾固定 done 后缀，避免删档清理的 `%:<uid>` 把地图键尾误认成他人 uid。
 func bundlePurchaseKey(uid int64, place string) string {
 	return fmt.Sprintf("place-bundle:%d:%s:done", uid, place)
 }
 
-// bundlePurchased 在事务外预读购买标记，用于已购玩家重试时跳过附赠物品构造：
-// 配置漂移不应把幂等返回变成业务错误。
-func (s *Server) bundlePurchased(ctx context.Context, uid int64, place string) (bool, error) {
+// parseBundlePurchasedPrice 解析购买标记里的已购档价；旧代码写入的 "1"
+// 解析为 0，按「未知档位」处理，保持旧标记的幂等成功语义。
+func parseBundlePurchasedPrice(v string) int64 {
+	if price, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
+		return price
+	}
+	return 0
+}
+
+// samePremiumBundleItems 判断两档附赠清单是否完全相同。北海三档共用同一份
+// 清单，跨档重试仍应幂等成功；铜湖两档清单不同，跨档补买必须明确拒绝。
+func samePremiumBundleItems(a, b []premiumBundleItem) bool {
+	counts := make(map[string]int64, len(a))
+	for _, it := range a {
+		counts[it.ItemID] += it.Qty
+	}
+	for _, it := range b {
+		counts[it.ItemID] -= it.Qty
+	}
+	for _, n := range counts {
+		if n != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// bundlePurchasedPrice 在事务外预读购买标记：返回已购档价与是否存在。
+// 已购玩家重试时跳过附赠物品构造，配置漂移不应把幂等返回变成业务错误。
+func (s *Server) bundlePurchasedPrice(ctx context.Context, uid int64, place string) (int64, bool, error) {
 	var v string
 	err := s.DB.SQL.QueryRowContext(ctx, `SELECT v FROM kv WHERE k=?`,
 		bundlePurchaseKey(uid, place)).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return 0, false, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return 0, false, err
+	}
+	return parseBundlePurchasedPrice(v), true, nil
 }
 
-// bundlePurchasedTx 在买断事务内复核该地图是否已购买过捆绑包。
-func bundlePurchasedTx(ctx context.Context, tx *sql.Tx, uid int64, place string) (bool, error) {
+// bundlePurchasedPriceTx 在买断事务内复核该地图已购档价。
+func bundlePurchasedPriceTx(ctx context.Context, tx *sql.Tx, uid int64, place string) (int64, bool, error) {
 	var v string
 	err := tx.QueryRowContext(ctx, `SELECT v FROM kv WHERE k=?`,
 		bundlePurchaseKey(uid, place)).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return 0, false, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return 0, false, err
+	}
+	return parseBundlePurchasedPrice(v), true, nil
 }
 
-// markBundlePurchasedTx 在买断事务内记录该地图已购买捆绑包，和扣款/发奖一起提交。
-func markBundlePurchasedTx(ctx context.Context, tx *sql.Tx, uid int64, place string) error {
+// markBundlePurchasedTx 在买断事务内记录该地图已购买捆绑包及档价，和扣款/发奖一起提交。
+func markBundlePurchasedTx(ctx context.Context, tx *sql.Tx, uid int64, place string, price int64) error {
 	_, err := tx.ExecContext(ctx,
 		`INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`,
-		bundlePurchaseKey(uid, place), "1")
+		bundlePurchaseKey(uid, place), strconv.FormatInt(price, 10))
 	return err
 }
 

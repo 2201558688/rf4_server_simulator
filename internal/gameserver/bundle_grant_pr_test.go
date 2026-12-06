@@ -427,19 +427,48 @@ func TestPlaceBuyoutGrantsCopperLakeFullBundle(t *testing.T) {
 	if !bundleTestMarkedAt(t, db, uid, copperLakeTestPlace) {
 		t.Fatal("铜湖购买标记未写入")
 	}
-	// 同一地图之后的重复请求与扩展档都不能再叠加发放。
-	for _, tier := range []struct {
-		packet, price int64
-	}{{3, 8990}, {2, 6990}} {
-		if body, ok := callCopperLakeBuyout(srv, uid, tier.packet, tier.price); !ok || len(body) == 0 {
-			t.Fatalf("重复购买应回档案: packet=%d", tier.packet)
-		}
+	// 同档重试保持幂等成功；改买清单不同的 69.90 档必须回业务错误，
+	// 不能返回成功却什么都不发。
+	if body, ok := callCopperLakeBuyout(srv, uid, 3, 8990); !ok || len(body) == 0 {
+		t.Fatal("同档重复购买应回档案")
+	}
+	if result := executeCopperLakeBuyout(srv, uid, 2, 6990); !result.nativeFailure || len(result.body) == 0 {
+		t.Fatalf("已购 89.90 改买 69.90 应回业务错误: %+v", result)
 	}
 	if got := bundleTestGold(t, db, uid); got != 31010 {
 		t.Fatalf("同一地图重复/跨档购买不得二次扣款: got=%d", got)
 	}
 	if got := bundleTestItemCount(t, db, uid); got != 5 {
 		t.Fatalf("同一地图重复/跨档购买不得二次发放: got=%d", got)
+	}
+}
+
+// 已购 69.90 再请求 89.90：清单不同，必须回业务错误，不能静默成功。
+func TestPlaceBuyoutCopperLakeTierUpgradeRejected(t *testing.T) {
+	srv, db, uid := bundleTestEnv(t, 40000)
+	if body, ok := callCopperLakeBuyout(srv, uid, 2, 6990); !ok || len(body) == 0 {
+		t.Fatal("铜湖扩展档购买应回档案")
+	}
+	if got := bundleTestGold(t, db, uid); got != 33010 {
+		t.Fatalf("扩展档扣款不符: got=%d want=33010", got)
+	}
+	if got := bundleTestItemCount(t, db, uid); got != 2 {
+		t.Fatalf("扩展档应发 2 件: got=%d", got)
+	}
+	result := executeCopperLakeBuyout(srv, uid, 3, 8990)
+	if !result.nativeFailure || len(result.body) == 0 {
+		t.Fatalf("已购 69.90 再买 89.90 应回业务错误: %+v", result)
+	}
+	if got := bundleTestGold(t, db, uid); got != 33010 {
+		t.Fatalf("跨档拒绝不得扣款: got=%d", got)
+	}
+	if got := bundleTestItemCount(t, db, uid); got != 2 {
+		t.Fatalf("跨档拒绝不得补发道具: got=%d", got)
+	}
+	for _, item := range []string{"feeder_book", "box_baits_01", "statuette_mednoe"} {
+		if got := bundleTestTierRows(t, db, uid, item); got != 0 {
+			t.Fatalf("跨档拒绝不得发 %s: got=%d", item, got)
+		}
 	}
 }
 
