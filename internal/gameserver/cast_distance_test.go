@@ -733,8 +733,12 @@ func TestCastOverMaxRequestedInvalidInputQualificationBoundary(t *testing.T) {
 	}
 	rule := findCastDistanceRule(t, 5402)
 	// 钳制后恰好等于上限 150：成就侧 castOver 是开区间（> m 且 < 150），
-	// 1000-1004 四档（30/45/60/80/100）都满足 > m 且 100 < 150，故全部解锁；
-	// 精确判定由 assertCastAchievements 逐档校验。资格侧 150 >= 30 同样成立。
+	// 1000-1004 五档（30/45/60/80/100）中 castM == 150 时 `150 < 150` 为假，
+	// 故五档全部不解锁——被钳到上限的伪造值不得白拿任何一档。
+	// 精确判定由 assertCastAchievements 逐档校验（它算的正是
+	// `castM > m && castM < maxAchievementCastM`）。
+	// 资格侧 qCastDistanceAtLeast 是下界判定，`150 >= 30` 成立，
+	// 同一份伪造值仍满足 5402 的距离条件——这个不对称是有意的，见上个用例说明。
 	assertCastAchievements(t, srv, sess.Userid, castM)
 	ev := qualificationEvent{Kind: qevFishLanded, CatchGUID: "qual-fake",
 		Species: "midori_g", RodType: rodTypeMatch, CastM: castM, XP: 20000}
@@ -868,4 +872,50 @@ func findCastDistanceRule(t *testing.T, id int64) *qualificationRuleDef {
 	}
 	t.Fatalf("缺少资格规则 %d", id)
 	return nil
+}
+
+// 5402 端到端：采信后的距离要经 evaluateQualifications 真正推进进度，
+// 而不是只在 rule.Counted 上成立。
+//
+// 上面两条资格侧用例直接调 Counted，绕过了 evaluateQualificationsTx 的竿型
+// 闸门（qualificationRodTypesFor(5402) 限竞赛竿）与经验门槛。这条用例补齐
+// 端到端链路：竞赛竿 + 30m+ + ≥10000 XP 才计数，手竿或经验不足都不计数。
+func TestCastOverMaxRequestedAdvancesQualification5402(t *testing.T) {
+	srv, db := newDetachTestServer(t)
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	sess := newProbeSess(srv)
+	ctx := &Ctx{Sess: sess, Log: logging.Discard()}
+
+	// 采信值仍以客户端上报为准（与 CountsForQualification 同一夹具）。
+	rodGUID, rigMax, castSess := newOverMaxCastRig(t, srv)
+	castM := castOverMaxRequest(t, srv, castSess, rodGUID, rigMax, 1.3)
+	if want := rigMax * 1.3; math.Abs(castM-want) > 1e-3 {
+		t.Fatalf("客户端上报 %.2f m 应被原样采信，实得 %.2f", want, castM)
+	}
+	if castM < 30 {
+		t.Fatalf("前置条件：采信距离 %.2f 应 ≥ 30 m", castM)
+	}
+
+	land := func(guid string, rod int64, xp int64) map[int64]store.QualificationState {
+		t.Helper()
+		return srv.evaluateQualifications(ctx, qualificationEvent{
+			Kind: qevFishLanded, CatchGUID: guid, Species: "bream",
+			RodType: rod, CastM: castM, XP: xp,
+		})
+	}
+
+	// 手竿不满足竞赛竿闸门：即使距离与经验都够，也不计 5402。
+	if ch := land("5402-rod3", rodTypeTelescope, 20000); ch[5402].RuleID != 0 {
+		t.Fatal("5402 限竞赛竿，手竿不应计数")
+	}
+	// 经验不足（9999 < 10000）：距离够也不计。
+	if ch := land("5402-xp", rodTypeMatch, 9999); ch[5402].RuleID != 0 {
+		t.Fatal("5402 要求 ≥10000 XP，9999 不应计数")
+	}
+	// 竞赛竿 + 采信距离 + 足量经验：达标。
+	if ch := land("5402-ok", rodTypeMatch, 20000); ch[5402].CompletedTS == 0 {
+		t.Fatal("竞赛竿 + 采信距离 + 20000 XP 应完成 5402")
+	}
 }

@@ -76,6 +76,11 @@ Status: in-progress
     这是评审指出的覆盖缺口：此前新用例只读成就状态，资格侧没有断言。
   - `TestCastOverMaxRequestedInvalidInputQualificationBoundary`：锁定超大伪造值被钳到
     恰好 150m 时，资格侧距离条件仍成立、成就侧按开区间逐档判定，明确两侧不对称属预期。
+  - `TestCastOverMaxRequestedAdvancesQualification5402`：端到端补链路。上面两条资格
+    用例直接调 `Counted`，绕过了 `evaluateQualificationsTx` 的竿型闸门与经验门槛；
+    这条走 `evaluateQualifications`，断言「手竿不计（限竞赛竿）」「9999 XP 不计」
+    「竞赛竿 + 采信距离 + 20000 XP 达标」。
+- 反向验证（把 `actionMaxM` 收口加回 `hCast`）时六条用例同时变红，含新增的端到端用例。
 - 删除的旧用例说明：main 里那份 `TestCastOverMaxRequestedDoesNotUnlockAchievements`
   的前提是「红区不得解锁高于模型上限的成就阶梯」，该前提在新语义下已反转；
   它原有的正/负对照覆盖由 `TestCastOverMaxRequestedCountsForAchievements`
