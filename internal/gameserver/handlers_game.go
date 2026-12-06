@@ -2052,7 +2052,9 @@ type premiumBundleDef struct {
 // bundleDefsKVKey 保存捆绑包配置的 kv 键；改这个 JSON 即可更新配置，不必重启进程。
 const bundleDefsKVKey = "bundle_defs"
 
-// defaultPremiumBundleDefs 内置兜底配置：北海三档。
+// defaultPremiumBundleDefs 内置兜底配置：北海三档与铜湖两档。
+// 铜湖 22.90 档只卖无限访问、页面也标"无装备"，因此不登记捆绑包，
+// 避免把纯授权档记成"已购礼包"而挡住玩家之后补买含道具的档。
 var defaultPremiumBundleDefs = []premiumBundleDef{
 	{
 		Place: "level_012_north_sea",
@@ -2071,6 +2073,18 @@ var defaultPremiumBundleDefs = []premiumBundleDef{
 		Price: 3290,
 		Name:  "北海-基本捆绑包",
 		Items: northSeaBundleItems,
+	},
+	{
+		Place: "level_018_moskitnoe",
+		Price: 8990,
+		Name:  "铜湖-全捆绑包",
+		Items: copperLakeBundleItems,
+	},
+	{
+		Place: "level_018_moskitnoe",
+		Price: 6990,
+		Name:  "铜湖-扩展捆绑包",
+		Items: copperLakeExtendedItems,
 	},
 }
 
@@ -2095,6 +2109,24 @@ var northSeaBundleItems = []premiumBundleItem{
 	{ItemID: "fb_mussel", Qty: 1},
 	{ItemID: "fb_scallop", Qty: 1},
 	{ItemID: "ticket_boat_norw_sea_a_120", Qty: 10},
+}
+
+// copperLakeExtendedItems 铜湖扩展捆绑包（69.90）附赠：一把 Sage Copper Picker
+// M98M 派克竿与一只 Evia 6000 Copper Lake 纺车轮。
+var copperLakeExtendedItems = []premiumBundleItem{
+	{ItemID: "picker_10250_cm98ml", Qty: 1},
+	{ItemID: "spin_6018", Qty: 1},
+}
+
+// copperLakeBundleItems 铜湖全捆绑包（89.90）附赠：扩展包的竿与轮，外加
+// 水底技能书、一套鱼饵（box_baits_01，4.0.25034 客户端可直接打开的礼盒）
+// 与「铜湖2024」收藏雕像。
+var copperLakeBundleItems = []premiumBundleItem{
+	{ItemID: "picker_10250_cm98ml", Qty: 1},
+	{ItemID: "spin_6018", Qty: 1},
+	{ItemID: "feeder_book", Qty: 1},
+	{ItemID: "box_baits_01", Qty: 1},
+	{ItemID: "statuette_mednoe", Qty: 1},
 }
 
 // bundleDefs 读当前生效的捆绑包表：优先 kv.bundle_defs，缺失或解析失败时用内置兜底。
