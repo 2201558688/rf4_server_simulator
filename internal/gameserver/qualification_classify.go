@@ -151,6 +151,19 @@ func qJigRig() qFilter {
 	return func(ev qualificationEvent) bool { return jigRigTypes[ev.RigType] }
 }
 
+// sbirolinoRigType 是 Sbirolino 软饵钓组（rig_SbirolinoSoftPlastic）。
+// 部分「汲钩钓族」任务的 5007.Idx9 把它列进允许钓组（如 2202/2203/2301/2302/
+// 2502/2602/3103 的 F9 为 {6,7,8,9,10,20,11,35}），另一些只给 {6}。
+// 因此不能直接把它并进 jigRigTypes——那样会让只允许 SimpleJig 的任务误收 20。
+const sbirolinoRigType = int64(20)
+
+// qJigOrSbirolino 用于 F9 显式包含 20 的汲钩钓任务。
+func qJigOrSbirolino() qFilter {
+	return func(ev qualificationEvent) bool {
+		return jigRigTypes[ev.RigType] || ev.RigType == sbirolinoRigType
+	}
+}
+
 func qRigIn(rts ...int64) qFilter {
 	return func(ev qualificationEvent) bool {
 		for _, rt := range rts {
@@ -201,15 +214,20 @@ func qLight() qFilter {
 	return func(ev qualificationEvent) bool { return ul(ev) || ev.RodPower == "L" }
 }
 
-// qLightSpinning / qULSpinning 轻型/超轻型纺车竿（竿型 1）。
+// qLightSpinning / qULSpinning 轻型/超轻型纺车或枪柄竿（竿型 1/2）。
+//
+// 竿型白名单由 qualificationRodTypesFor 统一给出（它读 5007.Idx5，也是面板「鱼竿」
+// 行的数据源），这两个过滤器只负责「轻型/超轻」这一维，不能再硬编码单一竿型：
+// 5007 对 3302/3501/3601 都是 [1,2]，写死 ==1 会让枪柄竿过得了闸门、却在计数里被拒，
+// 面板显示允许、实际白钓。
 func qLightSpinning() qFilter {
 	light := qLight()
-	return func(ev qualificationEvent) bool { return ev.RodType == 1 && light(ev) }
+	return func(ev qualificationEvent) bool { return light(ev) }
 }
 
 func qULSpinning() qFilter {
 	ul := qUltralight()
-	return func(ev qualificationEvent) bool { return ev.RodType == 1 && ul(ev) }
+	return func(ev qualificationEvent) bool { return ul(ev) }
 }
 
 // qLureLenAtMost 拟饵长度上限（厘米）；「小拟饵」按不超过 4cm 判。
