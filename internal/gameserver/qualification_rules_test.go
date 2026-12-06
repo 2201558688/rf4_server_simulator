@@ -465,7 +465,7 @@ func TestQualificationBranch2Filters(t *testing.T) {
 	}
 }
 
-// 分支 3 轻型/超轻：竿硬度档尾缀判定，纺车竿限定竿型 1，小拟饵按 4cm 上限。
+// 分支 3 轻型/超轻：竿硬度档尾缀判定，部分规则限定竿型，小拟饵按 4cm 上限。
 func TestQualificationBranch3Filters(t *testing.T) {
 	srv, db := newDetachTestServer(t)
 	if err := db.Migrate(); err != nil {
@@ -492,12 +492,12 @@ func TestQualificationBranch3Filters(t *testing.T) {
 		return len(st.Counted), st.CompletedTS
 	}
 
-	// 3001「轻型渔具 5 种鱼」：中型竿不计，超轻计入轻型。
+	// 3001「轻型渔具 5 种鱼」：5007.Idx6=[2] 只列 L，中型与超轻竿均不计。
 	catch(qualificationEvent{Species: "perch", RodPower: "M"})
 	catch(qualificationEvent{Species: "perch", RodPower: "L"})
 	catch(qualificationEvent{Species: "roach", RodPower: "UL"})
-	if n, ts := state(3001); n != 2 || ts != 0 {
-		t.Fatalf("轻型两种鱼后应为 2/未完成，实得 %d/%g", n, ts)
+	if n, ts := state(3001); n != 1 || ts != 0 {
+		t.Fatalf("仅轻型鱼应计数为 1/未完成，实得 %d/%g", n, ts)
 	}
 
 	// 3301「岸边 超轻 ≤4cm 鱼形硬饵 稀有鱼」：船长、超尺寸、非超轻都不计。

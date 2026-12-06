@@ -159,21 +159,21 @@ func qualificationRodTypesFor(ruleID int64) []int64 {
 // 与 Idx5 同源：只取任务文案写出的档位，并与判定侧的 qUltralight/qLight 对齐——
 // 「超轻/超轻型」→ UL；「轻型渔具」「轻型或超轻型」→ UL+L（判定侧 qLight）。
 //
-// 3302/3501 不取本文案推导，改为逐条对齐 5007.Idx6：3302 F6=[2] 只有 L、
-// 3501 F6=[1] 只有 UL。它们不在活动分支（ruleID/1000 < 9）却与文案不一致，
+// 永久资格分支 3 不取本文案推导，整条分支逐项对齐 5007.Idx6。尤其是部分规则
+// 文案只写「轻型渔具」，wire 却只列 L；部分写「超轻」，wire 却同时列 UL/L。
 // 以 wire 为准（面板显示的就是 F6）。
 func qualificationRodPowerFor(ruleID int64) []int64 {
 	if ruleID/1000 >= 9 {
 		return eventRodPowers[ruleID]
 	}
 	switch ruleID {
-	case 3003, 3202, 3203, 3301, 3303, 3401, 3402, 3403,
-		3502, 3503, 3601, 3602, 3603, // 分支 3：文案只写「超轻/超轻型」
+	case 3201, 3202, 3203, 3301, 3303, 3401, 3402, 3403,
+		3501, 3502, 3503, 3601, 3603, // 分支 3：5007.Idx6=[1]
 		4303, 4502: // 分支 4：文案只写「超轻钓具」
 		return []int64{1}
-	case 3302: // 5007.Idx6=[2]：面板只列「轻」
+	case 3001, 3002, 3101, 3302: // 分支 3：5007.Idx6=[2]
 		return []int64{2}
-	case 3001, 3002, 3101, 3102, 3103, 3201, 3501: // 「轻型渔具」/「轻型或超轻型」
+	case 3003, 3102, 3103, 3602: // 分支 3：5007.Idx6=[2,1]
 		return []int64{1, 2}
 	default:
 		return nil
@@ -313,18 +313,19 @@ var qualificationRules = []qualificationRuleDef{
 	), qGradeAtLeast(3))},
 
 	// ---- 分支 3 轻型、超轻渔具（阶段 1-7）----
-	// 轻型=UL/ULL/L，超轻=UL/ULL（竿 item_id 尾缀）；纺车竿=竿型 1。
+	// 轻型=UL/ULL/L，超轻=UL/ULL（竿 item_id 尾缀）；竿型由 5007.Idx5 逐条限定。
+	// 硬度档逐条按 5007.Idx6 对齐：只列 L 的任务不能再收 UL，列 UL/L 的任务不能只收 UL。
 	// 「小拟饵」按不超过 4cm 判（与 3301/3402 的 4cm 上限同源）。
 	// 阶段 1
-	{ID: 3001, Event: qevFishLanded, Counted: qCountSpecies(qLight())},
-	{ID: 3002, Event: qevFishLanded, Counted: qCountSingle(qLight(), qWeightAtLeast(1500))},
-	{ID: 3003, Event: qevFishLanded, Counted: qCountSingle(qUltralight(), qLureFamilyIn("spinner"), qGradeAtLeast(3))},
+	{ID: 3001, Event: qevFishLanded, Counted: qCountSpecies(qLight(), qLOnly())},
+	{ID: 3002, Event: qevFishLanded, Counted: qCountSingle(qLight(), qLOnly(), qWeightAtLeast(1500))},
+	{ID: 3003, Event: qevFishLanded, Counted: qCountSingle(qLight(), qLureFamilyIn("spinner"), qGradeAtLeast(3))},
 	// 阶段 2
-	{ID: 3101, Event: qevFishLanded, Counted: qCountSingle(qLight(), qWeightAtLeast(3000))},
+	{ID: 3101, Event: qevFishLanded, Counted: qCountSingle(qLight(), qLOnly(), qWeightAtLeast(3000))},
 	{ID: 3102, Event: qevFishLanded, Counted: qCountSingle(qLight(), qLureLenAtMost(4), qSpeciesIn("c.roach", "ruffe", "s.bream", "wa_bream"))},
 	{ID: 3103, Event: qevFishLanded, Counted: qCountSingle(qLight(), qJigOrSbirolino(), qSpeciesIn("a.sleeper"), qGradeAtLeast(3))},
 	// 阶段 3
-	{ID: 3201, Event: qevFishLanded, Counted: qCountSingle(qLight(), qWeightAtLeast(5000))},
+	{ID: 3201, Event: qevFishLanded, Counted: qCountSingle(qUltralight(), qWeightAtLeast(5000))},
 	{ID: 3202, Event: qevFishLanded, Counted: qCountSingle(qUltralight(), qSpeciesIn("cha_herring"), qGradeAtLeast(3))},
 	{ID: 3203, Event: qevFishLanded, Counted: qCountSingle(qUltralight(), qSpeciesIn("pumps_sunfish"), qGradeAtLeast(3))},
 	// 阶段 4
@@ -341,7 +342,7 @@ var qualificationRules = []qualificationRuleDef{
 	{ID: 3503, Event: qevFishLanded, Counted: qCountSingle(qUltralight(), qSpeciesIn("a_omul", "b_omul"), qGradeAtLeast(3))},
 	// 阶段 7
 	{ID: 3601, Event: qevFishLanded, Counted: qCountSpecies(qULSpinning())},
-	{ID: 3602, Event: qevFishLanded, Counted: qCountSingle(qUltralight(), qSpeciesIn("nelma", "wfish"), qGradeAtLeast(3))},
+	{ID: 3602, Event: qevFishLanded, Counted: qCountSingle(qLight(), qSpeciesIn("nelma", "wfish"), qGradeAtLeast(3))},
 	{ID: 3603, Event: qevFishLanded, Counted: qCountSingle(qUltralight(), qSpeciesIn("riv_brown_trout"), qGradeAtLeast(3))},
 
 	// ---- 分支 4 手竿(伸缩竿)捕钓（阶段 1-7）----

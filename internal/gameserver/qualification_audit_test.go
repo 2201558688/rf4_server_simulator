@@ -671,19 +671,30 @@ func TestQualification1301DepthIsFourMeters(t *testing.T) {
 	}
 }
 
-// 3302/3501 的硬度档（5007.Idx6）必须与 wire 一致，不能按文案推。
+// 分支 3 的硬度档（5007.Idx6）必须与 wire 一致，不能按文案推。
 //
-// wire：3302 F6=[2] 只列「轻」，3501 F6=[1] 只列「超轻」，3601 F6=[1] 只列「超轻」。
-// 旧实现里 3302/3501 共用一个 qLightSpinning（UL 或 L），导致 UL 竿能做 3302、
-// L 竿能做 3501——与面板列出的条件不符，属「面板没列、判定却认」的进度虚增。
+// 旧实现里 3001/3002/3101 用 qLight 多收了 UL，3201 用 qLight 多收了 L；
+// 3003/3602 用 qUltralight 少收了 L；3302/3501/3601 的过滤器也没按各自 F6 收窄。
+// 两边都会造成面板与判定漂移。
 //
 // 断言用 wire 的 F6 反推允许的硬度集合，避免把具体编码写死在测试里。
-// 只覆盖 3302/3501/3601：这三条的计数条件只有「竿型 + 硬度」两维（3601 仅硬度），
-// 其它规则（如 3303）还叠了鱼种等条件，不适合用单一事件反推硬度维度。
+// 其余分支 3 规则还叠了鱼种、重量或拟饵条件，因此为每条规则提供能满足其它维度的
+// 基线事件，只让硬度维度随 UL/L 改变。
 func TestQualificationRodPowerFollowsWire(t *testing.T) {
 	// wire 的 Idx6 编码：1=UL 2=L（与 qualificationRodPowerFor 一致）。
 	powerName := map[uint32]string{1: "UL", 2: "L"}
-	for _, id := range []uint64{3302, 3501, 3601} {
+	events := map[uint64]qualificationEvent{
+		3001: {Species: "rp_species"},
+		3002: {Species: "rp_species", WeightG: 20000},
+		3003: {Species: "rp_species", Bait: "spinner_test", Grade: 3},
+		3101: {Species: "rp_species", WeightG: 20000},
+		3201: {Species: "rp_species", WeightG: 20000},
+		3302: {Species: "rp_species", Grade: 3, WeightG: 20000},
+		3501: {Species: "rp_species", Grade: 3},
+		3601: {Species: "rp_species"},
+		3602: {Species: "nelma", Grade: 3},
+	}
+	for _, id := range []uint64{3001, 3002, 3003, 3101, 3201, 3302, 3501, 3601, 3602} {
 		wire := qualificationRuleWireByID[id]
 		allowed := make(map[string]bool, len(wire.F6))
 		for _, p := range wire.F6 {
@@ -701,11 +712,10 @@ func TestQualificationRodPowerFollowsWire(t *testing.T) {
 			}
 			sess := newProbeSess(s)
 			ctx := &Ctx{Sess: sess, Log: logging.Discard()}
-			ch := s.evaluateQualifications(ctx, qualificationEvent{
-				Kind: qevFishLanded, CatchGUID: "rp-" + power,
-				Species: "rp_species", Grade: 3, RodType: rodTypeSpinning,
-				RodPower: power, WeightG: 20000,
-			})
+			ev := events[id]
+			ev.Kind, ev.CatchGUID = qevFishLanded, "rp-"+strconv.FormatUint(id, 10)+"-"+power
+			ev.RodType, ev.RodPower = rodTypeSpinning, power
+			ch := s.evaluateQualifications(ctx, ev)
 			got := ch[int64(id)].RuleID != 0
 			if got != allowed[power] {
 				t.Fatalf("规则 %d 硬度 %s：计数=%v，5007.Idx6=%v 要求=%v",
