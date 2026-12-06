@@ -220,6 +220,12 @@ func qLight() qFilter {
 // 行的数据源），这两个过滤器只负责「轻型/超轻」这一维，不能再硬编码单一竿型：
 // 5007 对 3302/3501/3601 都是 [1,2]，写死 ==1 会让枪柄竿过得了闸门、却在计数里被拒，
 // 面板显示允许、实际白钓。
+//
+// 硬度档（5007.Idx6）同样是面板数据源，必须分开对齐：
+//   - 3302 F6=[2] 只列「轻」，接受 UL 属面板未列的进度虚增；
+//   - 3501/3601 F6=[1] 只列「超轻」，接受 L 同理。
+//
+// qLight 含超轻，不能用于只认「轻」的 3302，因此单独给出 qLOnly。
 func qLightSpinning() qFilter {
 	light := qLight()
 	return func(ev qualificationEvent) bool { return light(ev) }
@@ -228,6 +234,24 @@ func qLightSpinning() qFilter {
 func qULSpinning() qFilter {
 	ul := qUltralight()
 	return func(ev qualificationEvent) bool { return ul(ev) }
+}
+
+// qLOnly 只有「轻」档（L），不含超轻。
+//
+// 3302 的 5007.Idx6 是 [2]（仅 L），而 qLight 把 UL 也算轻型，直接用会让 UL 竿
+// 完成只标「轻」的任务。
+//
+// 无硬度尾缀的竿（RodPower 为空，如手竿）返回 true，把这一维交回 qLightSpinning：
+// 这类竿的档位由测试上限推导，判定语义已由 qLight/qUltralight 定义，此处再判一次
+// 会与它们冲突（例如 RodTestMax=10g 会被 qLight 判为非轻型、又被这里判为轻型，
+// 两条同时出现时结果恒为 false）。
+func qLOnly() qFilter {
+	return func(ev qualificationEvent) bool {
+		if ev.RodPower == "" {
+			return true
+		}
+		return ev.RodPower == "L"
+	}
 }
 
 // qLureLenAtMost 拟饵长度上限（厘米）；「小拟饵」按不超过 4cm 判。

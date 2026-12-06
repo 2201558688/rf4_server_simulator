@@ -471,6 +471,15 @@ func TestQualificationRigListsFollowWire(t *testing.T) {
 			Grade: grade, RigType: rig, RodType: rodTypeMatch,
 		})
 	}
+	// land2 允许指定鱼种：用于按鱼种去重的规则（如 2601 qCountSpecies）做反向断言，
+	// 否则同一鱼种会命中去重键，第二次 land 拿到 RuleID=0，断言恒真。
+	land2 := func(guid, species string, rig int64, grade int64) map[int64]store.QualificationState {
+		t.Helper()
+		return s.evaluateQualifications(ctx, qualificationEvent{
+			Kind: qevFishLanded, CatchGUID: guid, Species: species,
+			Grade: grade, RigType: rig, RodType: rodTypeMatch,
+		})
+	}
 
 	// 5501：竞赛竿 + 浮钓发丝(30) 奖杯鱼计数；31 不计。
 	// 5501 的 F3 是 1，达标后 CompletedTS>0 会短路后续判定，因此反向断言必须先跑，
@@ -483,11 +492,13 @@ func TestQualificationRigListsFollowWire(t *testing.T) {
 	}
 
 	// 2601：Sbirolino 软饵(20) 在 5007 名单内，奖杯鱼应计数。
+	// 2601 用 qCountSpecies 按鱼种去重，拒绝侧必须换一个未计过的鱼种：
+	// 若沿用 "perch"，rig=11 即便被接受也会因去重键重复而短路，断言恒真。
 	if ch := land("2601-20", 20, 3); ch[2601].RuleID == 0 {
 		t.Fatal("2601 应接受 Sbirolino 软饵钓组(20)")
 	}
-	// 维基(11) 按文案显式排除。
-	if ch := land("2601-11", 11, 3); ch[2601].RuleID != 0 {
+	// 维基(11) 按文案显式排除。用未计过的鱼种，确保真正走到钓组判定。
+	if ch := land2("2601-11", "2601-distinct", 11, 3); ch[2601].RuleID != 0 {
 		t.Fatal("2601 应排除维基钓组(11)")
 	}
 }
@@ -513,17 +524,23 @@ func TestQualificationLightSpinningAcceptsCastingRod(t *testing.T) {
 		})
 	}
 
-	// 3302：轻纺车/枪柄、10kg+、奖杯。
-	// 同 5501：F3=1，先验手竿被拒，再验枪柄竿达标；顺序反了会被完成状态短路。
+	// 3302：轻纺车/枪柄、10kg+、奖杯。5007.Idx6=[2] 只列「轻」，UL 不得计数。
+	// 同 5501：F3=1，先验拒绝再验达标；顺序反了会被完成状态短路。
 	if ch := land("3302-rod3", "perch", rodTypeTelescope, "L"); ch[3302].RuleID != 0 {
 		t.Fatal("3302 不应接受手竿(竿型 3)")
+	}
+	if ch := land("3302-ul", "perch3202ul", rodTypeSpinning, "UL"); ch[3302].RuleID != 0 {
+		t.Fatal("3302 不应接受超轻(UL)竿：5007.Idx6 只列「轻」")
 	}
 	if ch := land("3302-rod2", "perch", rodTypeCasting, "L"); ch[3302].RuleID == 0 {
 		t.Fatal("3302 应接受枪柄竿(竿型 2)")
 	}
 
-	// 3501：超轻纺车/枪柄、10 种奖杯鱼。逐种不同，避免按鱼种去重。
-	// 前面的 3302 用例已经用 perch 推进过 3501（L 档同属轻型），这里补齐到 10 种。
+	// 3501：超轻纺车/枪柄、10 种奖杯鱼。5007.Idx6=[1] 只列「超轻」，L 不得计数。
+	if ch := land("3501-l", "sp3501L", rodTypeCasting, "L"); ch[3501].RuleID != 0 {
+		t.Fatal("3501 不应接受轻(L)竿：5007.Idx6 只列「超轻」")
+	}
+	// 逐种不同，避免按鱼种去重。
 	for i := 0; i < 10; i++ {
 		land("3501-"+strconv.Itoa(i), "sp3501_"+strconv.Itoa(i), rodTypeCasting, "UL")
 	}
@@ -651,5 +668,86 @@ func TestQualification1301DepthIsFourMeters(t *testing.T) {
 	}
 	if ch := land("1301-400", 400); ch[1301].CompletedTS == 0 {
 		t.Fatal("1301 应接受 4 米深度")
+	}
+}
+
+// 3302/3501 的硬度档（5007.Idx6）必须与 wire 一致，不能按文案推。
+//
+// wire：3302 F6=[2] 只列「轻」，3501 F6=[1] 只列「超轻」，3601 F6=[1] 只列「超轻」。
+// 旧实现里 3302/3501 共用一个 qLightSpinning（UL 或 L），导致 UL 竿能做 3302、
+// L 竿能做 3501——与面板列出的条件不符，属「面板没列、判定却认」的进度虚增。
+//
+// 断言用 wire 的 F6 反推允许的硬度集合，避免把具体编码写死在测试里。
+// 只覆盖 3302/3501/3601：这三条的计数条件只有「竿型 + 硬度」两维（3601 仅硬度），
+// 其它规则（如 3303）还叠了鱼种等条件，不适合用单一事件反推硬度维度。
+func TestQualificationRodPowerFollowsWire(t *testing.T) {
+	// wire 的 Idx6 编码：1=UL 2=L（与 qualificationRodPowerFor 一致）。
+	powerName := map[uint32]string{1: "UL", 2: "L"}
+	for _, id := range []uint64{3302, 3501, 3601} {
+		wire := qualificationRuleWireByID[id]
+		allowed := make(map[string]bool, len(wire.F6))
+		for _, p := range wire.F6 {
+			if name, ok := powerName[p]; ok {
+				allowed[name] = true
+			}
+		}
+		if len(allowed) == 0 {
+			t.Fatalf("规则 %d 的 5007.Idx6=%v 无已知硬度编码", id, wire.F6)
+		}
+		for _, power := range []string{"UL", "L"} {
+			s, db := newDetachTestServer(t)
+			if err := db.Migrate(); err != nil {
+				t.Fatal(err)
+			}
+			sess := newProbeSess(s)
+			ctx := &Ctx{Sess: sess, Log: logging.Discard()}
+			ch := s.evaluateQualifications(ctx, qualificationEvent{
+				Kind: qevFishLanded, CatchGUID: "rp-" + power,
+				Species: "rp_species", Grade: 3, RodType: rodTypeSpinning,
+				RodPower: power, WeightG: 20000,
+			})
+			got := ch[int64(id)].RuleID != 0
+			if got != allowed[power] {
+				t.Fatalf("规则 %d 硬度 %s：计数=%v，5007.Idx6=%v 要求=%v",
+					id, power, got, wire.F6, allowed[power])
+			}
+		}
+	}
+}
+
+// qLOnly 在无硬度尾缀的竿上必须交回 qLightSpinning 判定，不能自己再判一次。
+//
+// 手竿等没有 "L"/"UL" 尾缀，档位由测试上限推导（qLight/qUltralight 的语义）。
+// 若 qLOnly 对空 RodPower 也按测试上限判「轻」，会与 qLight 的超轻阈值打架：
+// RodTestMax=10g 时 qLight 判非轻型、qLOnly 判轻型，两条并列后恒为 false，
+// 3302 对这类竿永远无法完成——这是本用例要锁住的回归。
+func TestQualification3302NoSuffixRodKeepsLegacySemantics(t *testing.T) {
+	// 与改动前一致：无后缀竿按测试上限判，<=5g 视为超轻（计入 qLight 的轻型）。
+	for _, tc := range []struct {
+		name    string
+		testMax float64
+		want    bool
+	}{
+		{"无后缀 3g 超轻", 3, true},
+		{"无后缀 5g 超轻", 5, true},
+		{"无后缀 10g 非超轻", 10, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, db := newDetachTestServer(t)
+			if err := db.Migrate(); err != nil {
+				t.Fatal(err)
+			}
+			sess := newProbeSess(s)
+			ctx := &Ctx{Sess: sess, Log: logging.Discard()}
+			ch := s.evaluateQualifications(ctx, qualificationEvent{
+				Kind: qevFishLanded, CatchGUID: "nosuffix",
+				Species: "rp_nosuffix", Grade: 3, RodType: rodTypeSpinning,
+				RodTestMax: tc.testMax, WeightG: 20000,
+			})
+			if got := ch[3302].RuleID != 0; got != tc.want {
+				t.Fatalf("3302 无后缀竿测试上限 %vg：计数=%v，期望 %v（应沿用 qLight 语义）",
+					tc.testMax, got, tc.want)
+			}
+		})
 	}
 }

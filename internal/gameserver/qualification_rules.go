@@ -158,6 +158,10 @@ func qualificationRodTypesFor(ruleID int64) []int64 {
 // qualificationRodPowerFor 返回任务的竿硬度档限制（befnkekakei：1=UL 2=L）。
 // 与 Idx5 同源：只取任务文案写出的档位，并与判定侧的 qUltralight/qLight 对齐——
 // 「超轻/超轻型」→ UL；「轻型渔具」「轻型或超轻型」→ UL+L（判定侧 qLight）。
+//
+// 3302/3501 不取本文案推导，改为逐条对齐 5007.Idx6：3302 F6=[2] 只有 L、
+// 3501 F6=[1] 只有 UL。它们不在活动分支（ruleID/1000 < 9）却与文案不一致，
+// 以 wire 为准（面板显示的就是 F6）。
 func qualificationRodPowerFor(ruleID int64) []int64 {
 	if ruleID/1000 >= 9 {
 		return eventRodPowers[ruleID]
@@ -167,7 +171,9 @@ func qualificationRodPowerFor(ruleID int64) []int64 {
 		3502, 3503, 3601, 3602, 3603, // 分支 3：文案只写「超轻/超轻型」
 		4303, 4502: // 分支 4：文案只写「超轻钓具」
 		return []int64{1}
-	case 3001, 3002, 3101, 3102, 3103, 3201, 3302, 3501: // 「轻型渔具」/「轻型或超轻型」
+	case 3302: // 5007.Idx6=[2]：面板只列「轻」
+		return []int64{2}
+	case 3001, 3002, 3101, 3102, 3103, 3201, 3501: // 「轻型渔具」/「轻型或超轻型」
 		return []int64{1, 2}
 	default:
 		return nil
@@ -323,14 +329,14 @@ var qualificationRules = []qualificationRuleDef{
 	{ID: 3203, Event: qevFishLanded, Counted: qCountSingle(qUltralight(), qSpeciesIn("pumps_sunfish"), qGradeAtLeast(3))},
 	// 阶段 4
 	{ID: 3301, Event: qevFishLanded, Counted: qCountSingle(qFromShore(), qUltralight(), qLureFamilyIn("wobbler"), qLureLenAtMost(4), qGradeAtLeast(3))},
-	{ID: 3302, Event: qevFishLanded, Counted: qCountSingle(qLightSpinning(), qWeightAtLeast(10000), qGradeAtLeast(3))},
+	{ID: 3302, Event: qevFishLanded, Counted: qCountSingle(qLightSpinning(), qLOnly(), qWeightAtLeast(10000), qGradeAtLeast(3))},
 	{ID: 3303, Event: qevFishLanded, Counted: qCountSingle(qUltralight(), qSpeciesIn("a_grayling"), qGradeAtLeast(3))},
 	// 阶段 5
 	{ID: 3401, Event: qevFishLanded, Counted: qCountSingle(qUltralight(), qWeightAtLeast(2500), qGradeAtLeast(3))},
 	{ID: 3402, Event: qevFishLanded, Counted: qCountSingle(qFromShore(), qUltralight(), qLureFamilyIn("topwater"), qLureLenAtMost(4), qGradeAtLeast(3))},
 	{ID: 3403, Event: qevFishLanded, Counted: qCountSingle(qUltralight(), qSpeciesIn("b_herring"), qGradeAtLeast(3))},
 	// 阶段 6
-	{ID: 3501, Event: qevFishLanded, Counted: qCountSpecies(qLightSpinning(), qGradeAtLeast(3))},
+	{ID: 3501, Event: qevFishLanded, Counted: qCountSpecies(qULSpinning(), qGradeAtLeast(3))},
 	{ID: 3502, Event: qevFishLanded, Counted: qCountSingle(qUltralight(), qSpeciesIn("zs_grayling", "os_grayling"), qGradeAtLeast(3))},
 	{ID: 3503, Event: qevFishLanded, Counted: qCountSingle(qUltralight(), qSpeciesIn("a_omul", "b_omul"), qGradeAtLeast(3))},
 	// 阶段 7
