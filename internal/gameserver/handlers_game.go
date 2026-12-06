@@ -2129,7 +2129,33 @@ var copperLakeBundleItems = []premiumBundleItem{
 	{ItemID: "statuette_mednoe", Qty: 1},
 }
 
-// bundleDefs 读当前生效的捆绑包表：优先 kv.bundle_defs，缺失或解析失败时用内置兜底。
+// premiumBundleKey 捆绑包配置的唯一键：同一（地点 + 价位）只保留一条。
+type premiumBundleKey struct {
+	Place string
+	Price int64
+}
+
+// mergePremiumBundleDefs 把 kv 配置叠加在内置清单上：同（地点 + 价位）以 kv 为准，
+// 未配置的档位保留内置项。kv 条目排在前面，保证 premiumBundleFor 先命中覆盖项。
+// 不能整表替换：存量部署的 kv 往往只配过北海，整表替换会让新内置的铜湖档消失。
+func mergePremiumBundleDefs(base, override []premiumBundleDef) []premiumBundleDef {
+	out := make([]premiumBundleDef, 0, len(base)+len(override))
+	seen := make(map[premiumBundleKey]bool, len(override))
+	for _, def := range override {
+		seen[premiumBundleKey{Place: def.Place, Price: def.Price}] = true
+		out = append(out, def)
+	}
+	for _, def := range base {
+		if seen[premiumBundleKey{Place: def.Place, Price: def.Price}] {
+			continue
+		}
+		out = append(out, def)
+	}
+	return out
+}
+
+// bundleDefs 读当前生效的捆绑包表：kv.bundle_defs 按（地点 + 价位）覆盖内置清单，
+// 未覆盖的档位继续使用内置项；kv 缺失或解析失败时只用内置清单。
 func (s *Server) bundleDefs(ctx context.Context) []premiumBundleDef {
 	if s.DB != nil {
 		var raw string
@@ -2137,7 +2163,7 @@ func (s *Server) bundleDefs(ctx context.Context) []premiumBundleDef {
 			`SELECT v FROM kv WHERE k=?`, bundleDefsKVKey).Scan(&raw); err == nil && raw != "" {
 			var defs []premiumBundleDef
 			if json.Unmarshal([]byte(raw), &defs) == nil && len(defs) > 0 {
-				return defs
+				return mergePremiumBundleDefs(defaultPremiumBundleDefs, defs)
 			}
 		}
 	}

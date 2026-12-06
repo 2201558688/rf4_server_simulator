@@ -54,8 +54,11 @@
   回业务错误，不落兜底全零 DTO。
   - ✅ 铜湖（`level_018_moskitnoe`）按档配置清单：69.90 发竿与轮，89.90 再补
     水底技能书、鱼饵套装与铜湖雕像；22.90 纯访问档不登记清单、不写购买标记，
-    因此之后仍可补买含道具的档。清单在 `defaultPremiumBundleDefs`，
-    `kv.bundle_defs` 可覆盖。
+    因此之后仍可补买含道具的档。清单在 `defaultPremiumBundleDefs`。
+  - ✅ `kv.bundle_defs` 按（地图 + 价位）覆盖内置清单：同键以 kv 为准，未配置的
+    档位保留内置项；kv 条目排在前面，保证覆盖项先命中。
+  - ❌ 把 `kv.bundle_defs` 当整表替换 → 存量部署只配过北海时，铜湖等新内置档消失，
+    玩家付款拿不到道具（`specs/changes/copper-lake-bundle-grant/spec.md`）。
   - ❌ 只有北海配置就认为其它地图"没有附赠" → 铜湖 69.90/89.90 付款后只拿到权限。
   - ❌ 买断提交后再单独发道具 → 发奖失败时地图已买断、道具永久丢失，再购买被
     "已拥有"短路（`specs/changes/map-bundle-grant/spec.md`）。
