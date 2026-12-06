@@ -680,8 +680,59 @@ func assertCastAchievements(t *testing.T, srv *Server, uid int64, castM float64)
 	}
 }
 
-// 无轮手竿走旧协议基线（7.5m 是协议兼容位，不是真实上限），14/2 requested
-// 直通、不做红区收口（手竿距离对齐见 PR #457）。
+// 资格侧同口径：5402 的距离条件直接读 CastM，客户端上报值同样被采信。
+//
+// 与成就侧的差别是有意的：
+//   - castOver（成就）是开区间 castM < maxAchievementCastM，被压到恰好上限的
+//     伪造值落在区间外，一档都不解锁；
+//   - qCastDistanceAtLeast（资格）是 ev.CastM >= m 的下界判定，150 >= 30 成立，
+//     因此同一份伪造值在资格侧仍满足 5402 的距离条件。
+//
+// 这个不对称是「下限判定 + 上界钳制」的必然结果，不是疏漏：资格任务只问
+// 「是否抛够 30 m」，伪造值并没有让玩家绕过经验门槛（5402 仍需 ≥10000 XP 的
+// 鱼）。本用例把两侧行为都锁住，避免以后有人以其中一侧为准去改另一侧。
+func TestCastOverMaxRequestedCountsForQualification(t *testing.T) {
+	srv, _ := newRigTestServer(t)
+	rodGUID, rigMax, sess := newOverMaxCastRig(t, srv)
+
+	// 客户端真实远投（1.3 倍模型上限）应计入 5402 的距离条件。
+	castM := castOverMaxRequest(t, srv, sess, rodGUID, rigMax, 1.3)
+	if castM < 30 {
+		t.Fatalf("前置条件：采信距离 %.2f 应 ≥ 30 m", castM)
+	}
+	rule := findCastDistanceRule(t, 5402)
+	ev := qualificationEvent{Kind: qevFishLanded, CatchGUID: "qual-5402",
+		Species: "midori_g", RodType: rodTypeMatch, CastM: castM, XP: 20000}
+	if rule.Counted(ev) == "" {
+		t.Fatalf("5402 应接受 %.2f m 的客户端上报距离", castM)
+	}
+
+	// 距离不足仍应拒绝，确保采信不是无条件放行。
+	ev.CastM = 29.9
+	if rule.Counted(ev) != "" {
+		t.Fatal("5402 不应接受 29.9 m")
+	}
+}
+
+// 超大伪造值：成就侧因开区间而全不解锁，资格侧因下界判定仍满足距离条件。
+// 两侧行为不同属预期，见上一个用例的说明。
+func TestCastOverMaxRequestedInvalidInputQualificationBoundary(t *testing.T) {
+	srv, _ := newRigTestServer(t)
+	rodGUID, _, sess := newOverMaxCastRig(t, srv)
+	castM := castOverMaxRequestAbs(t, srv, sess, rodGUID, maxCastDistanceM*10)
+	if math.Abs(castM-maxCastDistanceM) > 1e-6 {
+		t.Fatalf("超大值应压到物理上限 %.0f，实得 %g", maxCastDistanceM, castM)
+	}
+	rule := findCastDistanceRule(t, 5402)
+	// 钳制后恰好等于上限：成就侧 1000-1004（30..100 m）因 100 < 150 仍解锁，
+	// 精确值由 assertCastAchievements 逐档校验；资格侧 150 >= 30 同样成立。
+	assertCastAchievements(t, srv, sess.Userid, castM)
+	ev := qualificationEvent{Kind: qevFishLanded, CatchGUID: "qual-fake",
+		Species: "midori_g", RodType: rodTypeMatch, CastM: castM, XP: 20000}
+	if rule.Counted(ev) == "" {
+		t.Fatal("上限钳制后 150 m 仍满足 5402 的距离下界，本用例锁定该预期")
+	}
+}
 func TestCastRodlessKeepsRequestedOverLegacyMax(t *testing.T) {
 	srv, _ := newRigTestServer(t)
 	const uid = int64(1000001)
@@ -796,4 +847,16 @@ func TestCastNominalNonLureFamilyScalesWithTest(t *testing.T) {
 	if got := castNominalDistanceForRod(5, 0); got != 23.06 {
 		t.Fatalf("路亚族 Test 缺失应回落 23.06，实得 %v", got)
 	}
+}
+
+// findCastDistanceRule 取一条永久资格规则定义，供抛投距离用例断言。
+func findCastDistanceRule(t *testing.T, id int64) *qualificationRuleDef {
+	t.Helper()
+	for i := range qualificationRules {
+		if qualificationRules[i].ID == id {
+			return &qualificationRules[i]
+		}
+	}
+	t.Fatalf("缺少资格规则 %d", id)
+	return nil
 }

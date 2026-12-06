@@ -1,6 +1,6 @@
 # 抛投距离以客户端 14/2 上报值为准
 
-Status: done
+Status: in-progress
 
 <!-- 状态取值：draft | ready | in-progress | done | cancelled -->
 
@@ -71,6 +71,15 @@ Status: done
     `PlayerAchievementStates`，逐档断言 1000-1004 的解锁状态与本次采信距离一致。
   - `TestCastOverMaxRequestedInvalidInputDoesNotUnlockAchievements`：NaN / 负值
     / 超大伪造值同样逐档断言，确认非法输入不会白拿成就。
+  - `TestCastOverMaxRequestedCountsForQualification`：走完整 14/2 后取采信距离，
+    用资格规则 5402 的 `Counted` 断言「客户端上报的 30m+ 可计入」以及「29.9m 仍拒绝」。
+    这是评审指出的覆盖缺口：此前新用例只读成就状态，资格侧没有断言。
+  - `TestCastOverMaxRequestedInvalidInputQualificationBoundary`：锁定超大伪造值被钳到
+    恰好 150m 时，资格侧距离条件仍成立、成就侧按开区间逐档判定，明确两侧不对称属预期。
+- 删除的旧用例说明：main 里那份 `TestCastOverMaxRequestedDoesNotUnlockAchievements`
+  的前提是「红区不得解锁高于模型上限的成就阶梯」，该前提在新语义下已反转；
+  它原有的正/负对照覆盖由 `TestCastOverMaxRequestedCountsForAchievements`
+  与 `assertCastAchievements`（逐档断言 1000-1004）接手。
 - 既有锚点用例（`TestCastOfficialULAnchor`、`TestCastCarpRigMatchesForumRange`、
   `TestCastMHAnchorRegression`、`TestAchievementCastDistanceTiers`）保持不变，
   它们测的是模型本身与成就规则，本次未改。
@@ -93,5 +102,17 @@ Status: done
   （requested_m=38.81 / max_m=20.75）。本次把抛投侧统一到同一口径。
 - `[推断]` 模型低估主要来自非路亚族的标称指数与线杯分段，未逐项反解；
   采信客户端真值后这些偏差不再影响玩家判定，只影响 14/1 力度条与日志。
-- 安全边界：客户端上报值仍受 150m 上限约束，且资格/成就都只吃这一个 `castM`，
-  改客户端只能刷到 150m 以内，与既有成就上限一致。
+- 安全边界：改客户端可上报的 `castM` 上限是 150m，但**两条路径的后果不同**，
+  必须分别看：
+  - **成就 1000-1004**（`castOver`）是开区间 `m < castM < maxAchievementCastM`，
+    改前就已有 150m 上限，本次不变；被钳到恰好 150 的伪造值落在区间外，一档都不解锁。
+  - **资格 5402**（`qCastDistanceAtLeast(30)`）是下界判定 `CastM >= 30`，此前
+    生效上限是模型值（`actionMaxM`，实机约 22.5m，等于物理上不可达）；本次改为
+    客户端值后，距离条件**完全由客户端决定**（150 >= 30 恒成立）。
+    它仍需钓到 ≥10000 XP 的鱼，所以不是无条件完成，但「抛够 30m」这一维确实
+    不再有服务端独立校验。
+  - 因此 `150` 这个恰好值在两条路径上判定相反：成就一档不解锁、资格距离条件满足。
+    这是「下界判定 + 上界钳制」的必然结果，属有意行为，已由
+    `TestCastOverMaxRequestedInvalidInputQualificationBoundary` 锁定。
+- `[推断]` 若要给资格侧也加上界，正确做法是把 5402 改成区间判定（例如
+  `30 <= castM < maxCastDistanceM`），但那会改动任务语义，超出本次范围。
