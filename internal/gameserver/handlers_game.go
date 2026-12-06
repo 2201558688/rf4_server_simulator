@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -2052,7 +2053,9 @@ type premiumBundleDef struct {
 // bundleDefsKVKey 保存捆绑包配置的 kv 键；改这个 JSON 即可更新配置，不必重启进程。
 const bundleDefsKVKey = "bundle_defs"
 
-// defaultPremiumBundleDefs 内置兜底配置：北海三档。
+// defaultPremiumBundleDefs 内置兜底配置：北海三档与铜湖两档。
+// 铜湖 22.90 档只卖无限访问、页面也标"无装备"，因此不登记捆绑包，
+// 避免把纯授权档记成"已购礼包"而挡住玩家之后补买含道具的档。
 var defaultPremiumBundleDefs = []premiumBundleDef{
 	{
 		Place: "level_012_north_sea",
@@ -2071,6 +2074,18 @@ var defaultPremiumBundleDefs = []premiumBundleDef{
 		Price: 3290,
 		Name:  "北海-基本捆绑包",
 		Items: northSeaBundleItems,
+	},
+	{
+		Place: "level_018_moskitnoe",
+		Price: 8990,
+		Name:  "铜湖-全捆绑包",
+		Items: copperLakeBundleItems,
+	},
+	{
+		Place: "level_018_moskitnoe",
+		Price: 6990,
+		Name:  "铜湖-扩展捆绑包",
+		Items: copperLakeExtendedItems,
 	},
 }
 
@@ -2097,7 +2112,51 @@ var northSeaBundleItems = []premiumBundleItem{
 	{ItemID: "ticket_boat_norw_sea_a_120", Qty: 10},
 }
 
-// bundleDefs 读当前生效的捆绑包表：优先 kv.bundle_defs，缺失或解析失败时用内置兜底。
+// copperLakeExtendedItems 铜湖扩展捆绑包（69.90）附赠：一把 Sage Copper Picker
+// M98M 派克竿与一只 Evia 6000 Copper Lake 纺车轮。
+var copperLakeExtendedItems = []premiumBundleItem{
+	{ItemID: "picker_10250_cm98ml", Qty: 1},
+	{ItemID: "spin_6018", Qty: 1},
+}
+
+// copperLakeBundleItems 铜湖全捆绑包（89.90）附赠：扩展包的竿与轮，外加
+// 水底技能书、一套鱼饵（box_baits_01，4.0.25034 客户端可直接打开的礼盒）
+// 与「铜湖2024」收藏雕像。
+var copperLakeBundleItems = []premiumBundleItem{
+	{ItemID: "picker_10250_cm98ml", Qty: 1},
+	{ItemID: "spin_6018", Qty: 1},
+	{ItemID: "feeder_book", Qty: 1},
+	{ItemID: "box_baits_01", Qty: 1},
+	{ItemID: "statuette_mednoe", Qty: 1},
+}
+
+// premiumBundleKey 捆绑包配置的唯一键：同一（地点 + 价位）只保留一条。
+type premiumBundleKey struct {
+	Place string
+	Price int64
+}
+
+// mergePremiumBundleDefs 把 kv 配置叠加在内置清单上：同（地点 + 价位）以 kv 为准，
+// 未配置的档位保留内置项。kv 条目排在前面，保证 premiumBundleFor 先命中覆盖项。
+// 不能整表替换：存量部署的 kv 往往只配过北海，整表替换会让新内置的铜湖档消失。
+func mergePremiumBundleDefs(base, override []premiumBundleDef) []premiumBundleDef {
+	out := make([]premiumBundleDef, 0, len(base)+len(override))
+	seen := make(map[premiumBundleKey]bool, len(override))
+	for _, def := range override {
+		seen[premiumBundleKey{Place: def.Place, Price: def.Price}] = true
+		out = append(out, def)
+	}
+	for _, def := range base {
+		if seen[premiumBundleKey{Place: def.Place, Price: def.Price}] {
+			continue
+		}
+		out = append(out, def)
+	}
+	return out
+}
+
+// bundleDefs 读当前生效的捆绑包表：kv.bundle_defs 按（地点 + 价位）覆盖内置清单，
+// 未覆盖的档位继续使用内置项；kv 缺失或解析失败时只用内置清单。
 func (s *Server) bundleDefs(ctx context.Context) []premiumBundleDef {
 	if s.DB != nil {
 		var raw string
@@ -2105,7 +2164,7 @@ func (s *Server) bundleDefs(ctx context.Context) []premiumBundleDef {
 			`SELECT v FROM kv WHERE k=?`, bundleDefsKVKey).Scan(&raw); err == nil && raw != "" {
 			var defs []premiumBundleDef
 			if json.Unmarshal([]byte(raw), &defs) == nil && len(defs) > 0 {
-				return defs
+				return mergePremiumBundleDefs(defaultPremiumBundleDefs, defs)
 			}
 		}
 	}
@@ -2190,41 +2249,73 @@ func (s *Server) grantPremiumBundleTx(ctx context.Context, tx *sql.Tx, uid int64
 
 // bundlePurchaseKey 记录某玩家在某地图已购买过捆绑包（含附赠物品）。
 // 请求级幂等仍由全局请求回执负责；这个键只阻止同一地图重复扣款/重复发奖。
-// 三档共用同一份清单，因此按地图而不是按价格记账：买过任意一档后，同一地图
-// 的其它档不再叠加发放。末尾固定 done 后缀，避免删档清理的 `%:<uid>` 把
-// 地图键尾误认成他人 uid。
+// 值记录已购档的价格，用于区分「同档重试」与「清单不同的跨档补买」。
+// 末尾固定 done 后缀，避免删档清理的 `%:<uid>` 把地图键尾误认成他人 uid。
 func bundlePurchaseKey(uid int64, place string) string {
 	return fmt.Sprintf("place-bundle:%d:%s:done", uid, place)
 }
 
-// bundlePurchased 在事务外预读购买标记，用于已购玩家重试时跳过附赠物品构造：
-// 配置漂移不应把幂等返回变成业务错误。
-func (s *Server) bundlePurchased(ctx context.Context, uid int64, place string) (bool, error) {
+// parseBundlePurchasedPrice 解析购买标记里的已购档价；旧代码写入的 "1"
+// 解析为 0，按「未知档位」处理，保持旧标记的幂等成功语义。
+func parseBundlePurchasedPrice(v string) int64 {
+	if price, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
+		return price
+	}
+	return 0
+}
+
+// samePremiumBundleItems 判断两档附赠清单是否完全相同。北海三档共用同一份
+// 清单，跨档重试仍应幂等成功；铜湖两档清单不同，跨档补买必须明确拒绝。
+func samePremiumBundleItems(a, b []premiumBundleItem) bool {
+	counts := make(map[string]int64, len(a))
+	for _, it := range a {
+		counts[it.ItemID] += it.Qty
+	}
+	for _, it := range b {
+		counts[it.ItemID] -= it.Qty
+	}
+	for _, n := range counts {
+		if n != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// bundlePurchasedPrice 在事务外预读购买标记：返回已购档价与是否存在。
+// 已购玩家重试时跳过附赠物品构造，配置漂移不应把幂等返回变成业务错误。
+func (s *Server) bundlePurchasedPrice(ctx context.Context, uid int64, place string) (int64, bool, error) {
 	var v string
 	err := s.DB.SQL.QueryRowContext(ctx, `SELECT v FROM kv WHERE k=?`,
 		bundlePurchaseKey(uid, place)).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return 0, false, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return 0, false, err
+	}
+	return parseBundlePurchasedPrice(v), true, nil
 }
 
-// bundlePurchasedTx 在买断事务内复核该地图是否已购买过捆绑包。
-func bundlePurchasedTx(ctx context.Context, tx *sql.Tx, uid int64, place string) (bool, error) {
+// bundlePurchasedPriceTx 在买断事务内复核该地图已购档价。
+func bundlePurchasedPriceTx(ctx context.Context, tx *sql.Tx, uid int64, place string) (int64, bool, error) {
 	var v string
 	err := tx.QueryRowContext(ctx, `SELECT v FROM kv WHERE k=?`,
 		bundlePurchaseKey(uid, place)).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return 0, false, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return 0, false, err
+	}
+	return parseBundlePurchasedPrice(v), true, nil
 }
 
-// markBundlePurchasedTx 在买断事务内记录该地图已购买捆绑包，和扣款/发奖一起提交。
-func markBundlePurchasedTx(ctx context.Context, tx *sql.Tx, uid int64, place string) error {
+// markBundlePurchasedTx 在买断事务内记录该地图已购买捆绑包及档价，和扣款/发奖一起提交。
+func markBundlePurchasedTx(ctx context.Context, tx *sql.Tx, uid int64, place string, price int64) error {
 	_, err := tx.ExecContext(ctx,
 		`INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`,
-		bundlePurchaseKey(uid, place), "1")
+		bundlePurchaseKey(uid, place), strconv.FormatInt(price, 10))
 	return err
 }
 
