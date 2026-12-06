@@ -522,16 +522,23 @@ func newOverMaxCastRig(t *testing.T, srv *Server) (string, float64, *Session) {
 	return rod.GUID, rigMax, sess
 }
 
-// castOverMaxRequest 提交一次红区抛投（requested = 上限 ×1.3）并返回本次
-// 收口后的实测距离。
-func castOverMaxRequest(t *testing.T, srv *Server, sess *Session, rodGUID string, rigMax float64) float64 {
+// castOverMaxRequest 提交一次红区抛投（requested = 上限 ×ratio）并返回本次
+// 采信后的实测距离。
+func castOverMaxRequest(t *testing.T, srv *Server, sess *Session, rodGUID string, rigMax, ratio float64) float64 {
+	t.Helper()
+	return castOverMaxRequestAbs(t, srv, sess, rodGUID, rigMax*ratio)
+}
+
+// castOverMaxRequestAbs 用给定的客户端上报值提交一次 14/2。NaN / 负值 /
+// 超过物理上限的输入没法由 rigMax 乘比例算出来，单独走这条入口。
+func castOverMaxRequestAbs(t *testing.T, srv *Server, sess *Session, rodGUID string, requested float64) float64 {
 	t.Helper()
 	fields := make([]proto.Field, 8)
 	for i := range fields {
 		fields[i] = proto.Field{Op: "U32", Num: ptrU64(0)}
 	}
-	// f0 = requested（上限 ×1.3，模拟红区）；f8 常规全挥杆（BYTE，系数 1.0）。
-	fields[0] = proto.Field{Op: "U32", Num: ptrU64(uint64(proto.F32Bits(float32(rigMax * 1.3))))}
+	// f0 = 客户端上报落点；f8 常规全挥杆（BYTE，系数 1.0）。
+	fields[0] = proto.Field{Op: "U32", Num: ptrU64(uint64(proto.F32Bits(float32(requested))))}
 	fields = append(fields, proto.Field{Op: "BYTE", Num: ptrU64(1)})
 	tree := proto.Args524(proto.Guid(rodGUID), proto.Obj("olieodeoaof", 0, fields...))
 	c := &Ctx{Sess: sess, Main: 14, Sub: 2, Tree: tree,
@@ -545,15 +552,51 @@ func castOverMaxRequest(t *testing.T, srv *Server, sess *Session, rodGUID string
 	return st.CastM
 }
 
-// 红区收口：带轮装配 14/2 requested 超过满竿上限（158.f1×动作系数）时按
-// 上限收口——客户端功率条满格红区可把请求推到上限的 ~1.25 倍（2026-11-13
-// 实抓 51m/40.85m），官服拉满就是上限本身。
-func TestCastOverMaxRequestedClampsToRigMax(t *testing.T) {
+// 14/2 上报距离以客户端为准。
+//
+// 客户端 f0 是它按竿/轮/线/载荷/技能/力度算出的真实落点，是这条数据的唯一
+// 真源；服务端 158.f1 只是同一个物理量的估计。旧实现拿估计值 clamp 真值，
+// 估计偏低时玩家真实远投被截断（实机：模型 22.5m，客户端 30.31~31.38m）。
+// 现在只挡非法值：NaN/Inf/负值归零，超过物理上限压到上限，否则原样采信。
+func TestCastOverMaxRequestedFollowsClient(t *testing.T) {
 	srv, _ := newRigTestServer(t)
 	rodGUID, rigMax, sess := newOverMaxCastRig(t, srv)
-	castM := castOverMaxRequest(t, srv, sess, rodGUID, rigMax)
-	if math.Abs(castM-rigMax) > 1e-6 {
-		t.Fatalf("红区请求应按满竿上限收口: CastM=%g 上限=%g", castM, rigMax)
+
+	// 1.3 倍模型上限：原样采信。
+	redZone := castOverMaxRequest(t, srv, sess, rodGUID, rigMax, 1.3)
+	if want := rigMax * 1.3; math.Abs(redZone-want) > 1e-3 {
+		t.Fatalf("客户端上报距离应被采信: CastM=%g 期望=%g", redZone, want)
+	}
+
+	// 2.0 倍模型上限：仍在物理上限内就同样采信（模型偏差不该惩罚玩家）。
+	far := castOverMaxRequest(t, srv, sess, rodGUID, rigMax, 2.0)
+	if want := rigMax * 2.0; want <= maxCastDistanceM && math.Abs(far-want) > 1e-3 {
+		t.Fatalf("物理上限内的远投应被采信: CastM=%g 期望=%g", far, want)
+	}
+
+	// 超过物理上限的伪造值压到上限。
+	fake := castOverMaxRequestAbs(t, srv, sess, rodGUID, maxCastDistanceM*10)
+	if math.Abs(fake-maxCastDistanceM) > 1e-6 {
+		t.Fatalf("超过物理上限应被截断: CastM=%g 上限=%g", fake, maxCastDistanceM)
+	}
+}
+
+// 非法上报值不得变成有效距离：NaN 与负数按未上报归零。
+func TestCastOverMaxRequestedRejectsInvalidInput(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		requested float64
+	}{
+		{"NaN", math.NaN()},
+		{"负值", -12},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := newRigTestServer(t)
+			rodGUID, _, sess := newOverMaxCastRig(t, srv)
+			if got := castOverMaxRequestAbs(t, srv, sess, rodGUID, tc.requested); got != 0 {
+				t.Fatalf("%s 应归零，实得 CastM=%g", tc.name, got)
+			}
+		})
 	}
 }
 
@@ -568,54 +611,72 @@ func TestCastOverClipCapsAtClipM(t *testing.T) {
 	if err := srv.DB.UpsertRodSetting(t.Context(), rodGUID, reelClipSettingKey, strconv.FormatInt(clipM, 10)); err != nil {
 		t.Fatal(err)
 	}
-	castM := castOverMaxRequest(t, srv, sess, rodGUID, rigMax)
+	castM := castOverMaxRequest(t, srv, sess, rodGUID, rigMax, 1.3)
 	if math.Abs(castM-clip) > 1e-6 {
 		t.Fatalf("超卡抛投应按卡米截停: CastM=%g 卡米=%g", castM, clip)
 	}
 }
 
-// 红区请求同样不能计入成就：成就阶梯用的是与资格判定同一个收口后距离。
-// 不修时 DistanceM 取 requested（上限 ×1.3），比上限高一级的阶梯会被白刷。
-func TestCastOverMaxRequestedDoesNotUnlockAchievements(t *testing.T) {
+// 采信后的距离必须真的进入成就判定：1000-1004 是 30/45/60/80/100m 阶梯
+// （achievements_rules.go），与资格判定共用同一个 castM。
+//
+// 用例同时锁两件事：该解锁的阶梯必须解锁（客户端真值被采信），不该解锁的
+// 阶梯不能被顺手带过（按 castM 与各档阈值逐条比对）。
+func TestCastOverMaxRequestedCountsForAchievements(t *testing.T) {
 	srv, _ := newRigTestServer(t)
 	rodGUID, rigMax, sess := newOverMaxCastRig(t, srv)
-	castM := castOverMaxRequest(t, srv, sess, rodGUID, rigMax)
-	if math.Abs(castM-rigMax) > 1e-6 {
-		t.Fatalf("前置条件：本次距离应已收口到上限，CastM=%g 上限=%g", castM, rigMax)
+	castM := castOverMaxRequest(t, srv, sess, rodGUID, rigMax, 1.3)
+	want := rigMax * 1.3
+	if math.Abs(castM-want) > 1e-3 {
+		t.Fatalf("前置条件：客户端上报的 %.2f m 应被采信，实得 %g", want, castM)
 	}
-	// 1000-1004 是 30/45/60/80/100 m 阶梯（achievements_rules.go）。
-	tiers := []struct {
+	assertCastAchievements(t, srv, sess.Userid, castM)
+}
+
+// 非法上报值同样不能刷成就：NaN / 负值归零后一档都解锁不了，超过物理上限的
+// 伪造值压到 150m，不能顶着上限把 100m 阶梯之外的距离继续往后算。
+func TestCastOverMaxRequestedInvalidInputDoesNotUnlockAchievements(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		requested float64
+		wantM     float64
+	}{
+		{"NaN", math.NaN(), 0},
+		{"负值", -12, 0},
+		{"超大伪造", maxCastDistanceM * 10, maxCastDistanceM},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := newRigTestServer(t)
+			rodGUID, _, sess := newOverMaxCastRig(t, srv)
+			castM := castOverMaxRequestAbs(t, srv, sess, rodGUID, tc.requested)
+			if math.Abs(castM-tc.wantM) > 1e-6 {
+				t.Fatalf("%s：CastM=%g，期望 %g", tc.name, castM, tc.wantM)
+			}
+			assertCastAchievements(t, srv, sess.Userid, castM)
+		})
+	}
+}
+
+// assertCastAchievements 断言 1000-1004 的解锁状态与本次采信距离一致。
+//
+// 判定条件照抄成就规则 castOver（achievements_rules.go）：既要比门槛高，也要
+// 严格低于 maxAchievementCastM。后者与抛投侧 maxCastDistanceM 同值，因此被
+// 压到上限的伪造值恰好落在区间外——它不该白拿任何一档成就。
+func assertCastAchievements(t *testing.T, srv *Server, uid int64, castM float64) {
+	t.Helper()
+	states, err := srv.DB.PlayerAchievementStates(t.Context(), uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tr := range []struct {
 		id int64
 		m  float64
-	}{{1000, 30}, {1001, 45}, {1002, 60}, {1003, 80}, {1004, 100}}
-	states, err := srv.DB.PlayerAchievementStates(t.Context(), sess.Userid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	above := 0
-	for _, tr := range tiers {
-		if rigMax > tr.m {
-			continue // 上限本身就过了这一档，收不收口都该解锁
+	}{{1000, 30}, {1001, 45}, {1002, 60}, {1003, 80}, {1004, 100}} {
+		expect := castM > tr.m && castM < maxAchievementCastM
+		if got := states[tr.id].Unlocked; got != expect {
+			t.Fatalf("抛投 %.2f m 后成就 %d（%.0f m）：解锁=%v，期望=%v",
+				castM, tr.id, tr.m, got, expect)
 		}
-		above++
-		if states[tr.id].Unlocked {
-			t.Fatalf("红区请求（%.2f）不应解锁 %.0f m 成就 %d，实际上限只有 %.2f",
-				rigMax*1.3, tr.m, tr.id, rigMax)
-		}
-	}
-	if above == 0 {
-		t.Fatalf("用例前提不成立：上限 %.2f 已覆盖全部成就阶梯", rigMax)
-	}
-	// 正对照：把同一个 1.3 倍距离直接喂给成就规则，30 m 阶梯必须能解锁——
-	// 证明上面"没解锁"是收口的结果，而不是成就系统没跑起来。
-	srv.evaluateAchievements(&Ctx{Sess: sess, Main: 14, Sub: 2, Log: logging.Discard()},
-		achievementEvent{Kind: evCast, DistanceM: rigMax * 1.3})
-	states2, err := srv.DB.PlayerAchievementStates(t.Context(), sess.Userid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !states2[1000].Unlocked {
-		t.Fatalf("正对照失败：直接喂 %.2f m 应解锁 30 m 成就", rigMax*1.3)
 	}
 }
 
