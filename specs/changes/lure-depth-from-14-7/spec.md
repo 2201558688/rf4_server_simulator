@@ -23,14 +23,12 @@ Status: done
 - 模块：`internal/gameserver` 的 14/7 处理器（`hFishingStep`）与路亚水层纯函数。
 - 字段：14/7 请求对象 `lobemkloehp` 的 f1（客户端位置 Y，`[事实]` 经海图/河流/浅河三张地图实测以水面 Y=0 为基准）、f10（当前钩位水深）作为只读输入；不改任何命令响应形状、args code 或对外字段。
 - 计算：有效 f1（字段存在且有限）且 `y <= 0` 时，水层取 `max(clamp(-f1 / f10, 0, 1), 0.01)`，表层哨兵避免 `LureLayer=0` 被当成未知态；f10 无效（缺失/非正/非有限/≤0.05m）时**回退运动位推导**，不再用 5m 固定分母——5m 分母会把下沉 5m 的海钓铁板钳成 `LureLayer=1.0`（贴底），与 100m+ 真实水层不符（P1-1）。不再套用运动位推导的 `dive + 0.15` 名义泳层钳制，因为 f1/f10 都是实测值。
-- 离水与回退边界：`0 < y <= 0.15m` 是表水饵正常浮态（`lureSurfaceBandM`，白河表水饵实测 0.006~0.105m），写表层哨兵 `LureLayer=0.01`、`LureDepthCM=0` 且不打日志；`y > 0.15m`（如高点收回 +3.19m）才是真正离水态，同样写表层哨兵但打诊断日志。f1 缺失/非有限/异常帧走 `lureLayerFromMotion`（以旧水层为起点）并清 `LureDepthCM`；**f10 无效但 f1 有效时，仅相对水层回退运动位、绝对饵深仍按 f1 保留**（P1-1 归一化与绝对饵深解耦），避免海钓 100m+ 铁板被 5m 分母钳成贴底。有效 f1 算出的绝对饵深不被动画位或 1.5 秒节流覆盖。
+- 离水与回退边界：`0 < y <= 0.15m` 是表水饵正常浮态（`lureSurfaceBandM`，白河表水饵实测 0.006~0.105m），写表层哨兵 `LureLayer=0.01`、`LureDepthCM=0` 且不打日志；`y > 0.15m`（如高点收回 +3.19m）才是真正离水态，同样写表层哨兵但打诊断日志。f1 缺失/非有限/异常帧走 `lureLayerFromMotion`（以旧水层为起点）并清 `LureDepthCM`；**f10 无效但 f1 有效时，仅相对水层按既有 1.5 秒节流回退运动位、绝对饵深仍按 f1 每帧保留**（P1-1 归一化与绝对饵深解耦），避免海钓 100m+ 铁板被 5m 分母钳成贴底。无效 f10 帧不得刷新 `LureLayerAt`，否则高频无效帧会永久阻塞回退。有效 f1 算出的绝对饵深不被动画位或 1.5 秒节流覆盖。
 - 绝对饵深：14/7 处理器当场算 `LureDepthCM = round(-f1 × 100)` 并存入 `FishState`，**不按模型 5m 上限封顶**（旧稿曾约定超 5m 按上限处理，该表述已作废；现只受 P1-2 的 f10 穿模钳制与 500m 全局上限约束）；`effectiveBaitDepthCMLocked` 的路亚分支直接消费该值，无 f1 证据时才退旧 5m 口径。f10 只用于同帧相对水层换算，**不作为状态保存**——它是钩位局部且逐帧变化的水深，不是整杆/整片水域常量。
 - 判鱼水层口径（P2-1，已按用户口径修正）：`fishLureWeight` 的 `targetLayer` **直接取 `effectiveLureLayer(c)`**（14/7 的 f1/f10 实测相对水层，0=水面/1=贴底；无证据退运动位/名义泳层/中层），与 `DiveDepth` 同为 0~1 相对泳层比例、同量纲可直接比较。"5m 满刻度"只是这个比例的刻度约定（比例 1.0 对应 5m），**不是可跨水域直接比较的米数**；`DiveDepth` 由 `loadLureAttributes` 按拟饵类型硬编码（spinner .34 / spoon .48 / crank .62 / popper .10 / pilker .76），本就是相对泳层偏好而非绝对潜深。
   - 撤销曾用 `c.depthCM/500` 覆盖 `targetLayer` 的实现：路亚路径 `c.depthCM` 恒 >0（最小 `LureLayer×500=250cm`、有 f1 时是真实绝对深度 cm），无条件覆盖会让 `effectiveLureLayer` 在判鱼权重里形同虚设，本 PR 的 14/7 实测证据被作废；且真实绝对深度/500 在 215m 深水时恒钳到 1.0，所有深水饵水层无法区分。
   - `LureLayer==0` 仍唯一表示"无证据"（14/1 主动清零）；所有证据路径钳到 `>= lureSurfaceLayer(0.01)`，不被 `effectiveLureLayer` 回退。
-  - 海钓分支 `c.marineLayerKnown` 仍优先用海钓状态机的 `marineLayer`，不走本口径。  
-    |  |  |  |  
-    | --- | --- | --- |
+  - 海钓分支 `c.marineLayerKnown` 仍优先用海钓状态机的 `marineLayer`，不走本口径。
   - **[暂缓·待澄清]** `depthMatch` 的基准对比公式（`depthDistance = |targetLayer - diveDepth|`）本轮不改：`DiveDepth` 由 `loadLureAttributes` 按拟饵 `TypeId` 查表得到（经验泳深偏好），而 `targetLayer` 现在是 14/7 实测相对水层；部分拟饵实际达不到其 `TypeId` 对应的 `DiveDepth`，两者基准不可直接等同。保留当前"实测水层直接与查表 DiveDepth 比较"的口径，待后续明确 `DiveDepth` 是否需按实测水层重新标定后再处理；本 PR 不动该公式与 `DiveDepth` 来源。
 - `LureLayer==0` 语义（P2-1）：0 唯一表示"无证据"（14/1 主动清零）。`lureLayerFromMotion` 的上升分支 `previous-.08` 在 previous 是表层哨兵 `.01` 时会产出 0，被 `effectiveLureLayer` 当成未知回退名义泳层/中层；修复后钳到 `lureSurfaceLayer`，与 `lureLayerFromDepth` 一致，保证所有证据路径严格 >0。
 - 溢出/穿模保护（P1-2）：`lureDepthCMFromY` 在换算前做三层钳制——f10 有效（有限且 >0.05m）时先按 `f10×1.05+0.10m` 钳制穿模下坠；再套 500m（50000cm）全局上限，防止客户端极端负值（如 -1e30）在 float64→int64 时溢出成负数/极值而污染 >=120m 深水资格；最后做 int64 边界检查。正常深水帧（挪威海 -215.238/f10=214.798）不受影响。

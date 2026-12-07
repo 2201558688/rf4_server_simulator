@@ -1308,10 +1308,11 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
 					st.LureDepthCM = lureDepthCMFromY(depthY, waterDepthM)
 					if layerOK {
 						st.LureLayer = layer
+						st.LureLayerAt = now
 					} else if logEligible {
 						st.LureLayer = lureLayerFromMotion(anim, st.LureLayer, st.LureDive)
+						st.LureLayerAt = now
 					}
-					st.LureLayerAt = now
 				case hasDepthY && depthY > 0:
 					// f1 略高于零点（<=lureSurfaceBandM）是表水饵正常浮态，按表层哨兵处理；
 					// 明显更高（如高点收回的 +3.19m）才是真正离水态。两者都清绝对饵深、

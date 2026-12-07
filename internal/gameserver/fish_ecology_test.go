@@ -685,6 +685,72 @@ func TestFishingStepLureLayerPrefersDepthOverMotion(t *testing.T) {
 	}
 }
 
+// P1 回归：f10 无效时不能让每帧无效数据持续刷新 LureLayerAt，否则运动位
+// 回退的 1.5 秒节流窗口永远打不开，LureLayer 会停在上一帧深水值，而
+// LureDepthCM 已按本帧 f1 更新，形成两套互相矛盾的水层。
+func TestFishingStepInvalidWaterDepthDoesNotStarveMotionFallback(t *testing.T) {
+	srv, _ := newDetachTestServer(t)
+	sess := newProbeSess(srv)
+	st := srv.stateFor(sess.Userid)
+	st.mu.Lock()
+	st.RigType = 5
+	st.LureDive = .1
+	st.LureLayer = .5
+	st.mu.Unlock()
+
+	send := func(y, waterM float64) {
+		t.Helper()
+		fields := make([]proto.Field, 11)
+		for i := range fields {
+			fields[i] = proto.Field{Op: "U32", Num: ptrU64(0)}
+		}
+		fields[1] = proto.Field{Op: "U32", Num: ptrU64(uint64(math.Float32bits(float32(y))))}
+		fields[3] = proto.Field{Op: "STR", Str: strPtr("lvl3_20")}
+		fields[5] = proto.Field{Op: "U32", Num: ptrU64(0x400)}
+		fields[10] = proto.Field{Op: "U32", Num: ptrU64(uint64(math.Float32bits(float32(waterM))))}
+		if _, ok := hFishingStep(&Ctx{Sess: sess, Main: 14, Sub: 7,
+			Tree: proto.Args524(proto.Obj("lobemkloehp", 0, fields...)), DecodeOK: true, Log: logging.Discard()}); !ok {
+			t.Fatal("14/7 未处理")
+		}
+	}
+
+	// 先建立有效实测水层，并记录真正更新相对水层的时刻。
+	send(-3.95, 3.967)
+	st.mu.Lock()
+	validLayer, validAt := st.LureLayer, st.LureLayerAt
+	st.mu.Unlock()
+	if math.Abs(validLayer-.9957) > 1e-3 {
+		t.Fatalf("有效 f10 应得到 .9957，实际 %f", validLayer)
+	}
+
+	// 同一动画位收到无效 f10：绝对饵深更新，但相对水层尚未到回退窗口，
+	// 因此不得刷新 LureLayerAt。旧实现会在这里消耗掉唯一的节流窗口。
+	send(-1, 0)
+	st.mu.Lock()
+	layerAfterInvalid := st.LureLayer
+	atAfterInvalid := st.LureLayerAt
+	depthAfterInvalid := st.LureDepthCM
+	st.mu.Unlock()
+	if math.Abs(layerAfterInvalid-.9957) > 1e-3 || depthAfterInvalid != 100 {
+		t.Fatalf("无效 f10 帧应为旧相对水层 .9957/实测 100cm，实际 %f/%d", layerAfterInvalid, depthAfterInvalid)
+	}
+	if !atAfterInvalid.Equal(validAt) {
+		t.Fatalf("无效 f10 帧不得刷新 LureLayerAt：有效帧=%v，无效帧后=%v", validAt, atAfterInvalid)
+	}
+
+	// 模拟 1.5 秒窗口到期；同一动画位仍应重新进入运动位回退。
+	st.mu.Lock()
+	st.LureLayerAt = time.Now().Add(-2 * time.Second)
+	st.mu.Unlock()
+	send(-1, 0)
+	st.mu.Lock()
+	layer, depthCM := st.LureLayer, st.LureDepthCM
+	st.mu.Unlock()
+	if math.Abs(layer-.25) > 1e-3 || depthCM != 100 {
+		t.Fatalf("节流到期后应回退运动位 .25/100cm，实际 %f/%d", layer, depthCM)
+	}
+}
+
 // P2-3：14/7 处理器级非有限/无效字段边界。纯函数 lureDepthCMFromY 已有 NaN/Inf
 // 用例，这里验证整条 hFishingStep 链路（字段解码 → hasDepthY → 分支）同样稳健：
 // f1 NaN/Inf 视为无证据回退运动位；f10 为负/NaN 时相对水层回退运动位，但绝对
