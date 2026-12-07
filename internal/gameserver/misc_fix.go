@@ -486,7 +486,7 @@ func sessChannel(sess *Session) chatChannel {
 //
 //	args[0] = 401 lfbdbaffeai{f0 消息类型(0=玩家发言 CHAT_KIND_SAY), f1 文本,
 //	          f2 发送者 uid, f3 FILETIME, f4 KV 参数(null)}
-//	args[1] = locationId（频道显示名形态 name[region]，与 402 f0 同源）
+//	args[1] = locationId (empty for compatibility; recipients are scoped server-side)
 //	args[2] = 频道在线人数
 func buildChatEchoPush(loc, msg string, uid uint64, users uint32) *proto.Value {
 	msgObj := wiregen.MustMakeObj("lfbdbaffeai", map[int]*proto.Value{
@@ -600,25 +600,24 @@ func (s *Session) pushChatProbe(channel, kind int, text string, kv *proto.Value)
 	}
 }
 
-// pushLevelUpChat 官方升级播报：k00 模板（"player 达到X级别"），
-// f2 填等级的 f32 位模式（探测验证：等级 34 → "达到34级别"）。
+// pushLevelUpChat announces the final attained level to the player's current zone.
+// A normal chat message uses the actor UID for the client's author prefix.
 func (s *Session) pushLevelUpChat(level int64) {
-	if s == nil || s.closed.Load() {
+	if s == nil || s.Srv == nil || s.closed.Load() || level < 2 {
 		return
 	}
-	msgObj := wiregen.MustMakeObj("lfbdbaffeai", map[int]*proto.Value{
-		0: proto.U32(0),
-		1: proto.StrVal(""),
-		2: proto.U32(proto.F32Bits(float32(level))),
-		3: proto.U64(uint64(proto.WindowsFiletimeNow())),
-		4: proto.Null(),
-	})
-	ch := sessChannel(s)
-	users := ch.Users
-	if users < 1 {
-		users = 1
+	// The native SAY renderer adds the author's name from f2.
+	text := fmt.Sprintf(s.Srv.chatText(msgPlayerLevelUp), level)
+	levelKey := s.Srv.currentLevel(s.Userid)
+	channel := sessChannel(s).Name
+	peers := s.Srv.locationPeers(levelKey, channel)
+	if len(peers) == 0 && !s.Closed() {
+		peers = append(peers, s)
 	}
-	s.Push(24, 27, proto.Args524(msgObj, proto.StrVal(ch.Name), proto.U32(uint32(users))))
+	body := buildChatEchoPush("", text, uint64(s.Userid), locationPlayerCount(peers))
+	for _, peer := range peers {
+		peer.queueLocationPush(levelKey, channel, 27, body)
+	}
 }
 
 // pushChatRaw 绕过推送形状守卫的探测通道：参数可能在外层 args 里
@@ -856,20 +855,13 @@ func fishKVElem(key byte, weight uint32, typed bool) []byte {
 func hSocialCurrent(ctx *Ctx) ([]byte, bool) {
 	ch := sessChannel(ctx.Sess)
 	srv := ctx.Sess.Srv
-	srv.mu.Lock()
-	users := int64(0)
-	for _, sess := range srv.sessions {
-		if sess != nil && !sess.Closed() {
-			users++
-		}
-	}
-	srv.mu.Unlock()
+	users := int64(locationPlayerCount(srv.locationPeers(srv.currentLevel(ctx.Sess.Userid), ch.Name)))
 	if users < 1 {
 		users = 1
 	}
 	obj := wiregen.MustMakeObj("godhiicbgng", map[int]*proto.Value{
 		0: proto.StrVal(ch.Name),
-		1: proto.StrVal("公共频道"),
+		1: proto.StrVal(ch.Name),
 		2: proto.StrVal(ch.Region),
 		3: proto.U32(uint32(users)),
 		4: proto.U32(0), // 0=Public
@@ -887,21 +879,38 @@ func hSocialCurrent(ctx *Ctx) ([]byte, bool) {
 
 // hSocialMove 处理 24/1 social/move：客户端在上船、跨水域时上报目标频道名。
 //
-// 只记录会话频道，响应回 null。回完整频道对象 godhiicbgng 时客户端会认为移动
-// 未生效，以约 16ms 间隔持续重发并最终断开连接；回 null 时只发一次。
+// Return the channel DTO with f1 equal to the requested location. The native
+// callback compares that field before installing the new channel. A generic
+// display name causes retries; null leaves the old channel ID installed.
 func hSocialMove(ctx *Ctx) ([]byte, bool) {
-	name := argFirstStr(ctx.Tree)
-	ch := sessChannel(ctx.Sess)
-	if name == "" {
-		name = ch.Name
+	name := strings.TrimSpace(argFirstStr(ctx.Tree))
+	if name == "" || len(name) > 128 {
+		return hSocialCurrent(ctx)
 	}
+	srv := ctx.Sess.Srv
+	srv.locationMu.Lock()
+	defer srv.locationMu.Unlock()
+	if ctx.Sess.Closed() {
+		return nil, true
+	}
+	known := locationKnown(ctx.Sess)
+	ch := sessChannel(ctx.Sess)
+	level := ctx.Sess.Srv.currentLevel(ctx.Sess.Userid)
+
 	ctx.Sess.SetState("channel", map[string]any{
 		"name":    name,
 		"region":  ch.Region,
 		"users":   ch.Users,
 		"private": false,
 	})
-	return []byte{0x00}, true
+	if !known || ch.Name != name {
+		ctx.Log.Debug("location_chat_move", "level", level, "old_channel", ch.Name, "channel", name)
+		if known {
+			ctx.Sess.Srv.notifyLocationMember(ctx.Sess.Userid, level, ch.Name, false)
+		}
+		ctx.Sess.Srv.joinLocationChannel(ctx.Sess, level, name)
+	}
+	return hSocialCurrent(ctx)
 }
 
 // hSocialPublic 处理 24/10 公聊，命令本身不返回响应。
@@ -910,6 +919,9 @@ func hSocialMove(ctx *Ctx) ([]byte, bool) {
 // 推送由 buildChatEpochPush 构造并经过形状合同校验。空消息不广播；
 // GM 指令不回显原文也不广播。
 func hSocialPublic(ctx *Ctx) ([]byte, bool) {
+	if !ctx.Sess.allowPublicChat(time.Now()) {
+		return nil, true
+	}
 	msg := argFirstStr(ctx.Tree)
 	if msg == "" {
 		return nil, true // 空消息不返回响应也不广播
@@ -918,30 +930,21 @@ func hSocialPublic(ctx *Ctx) ([]byte, bool) {
 		ctx.Log.Info("24/10 GM 指令（Go 未实现，不回显）", "text", msg)
 		return nil, true
 	}
-	ch := sessChannel(ctx.Sess)
-	// 外层 locationId 发空串：客户端 peilhchjenn 对频道名做严格相等校验，
-	// 带 [CN] 或 sessChannel 默认名都不匹配当前标签页而被静默丢弃；空串
-	// 无条件放行（与 pushChatProbe 同一结论，2026-11-04 反编译+对照实证）。
-	loc := ""
-	users := ch.Users
-	if users < 1 {
-		users = 1
-	}
-	// 公聊广播给所有在线会话；只回显发送者会导致多人频道互相看不到。
+	// Keep the wire location empty for client compatibility. Queue metadata
+	// still scopes recipients and rejects stale events before delivery.
 	srv := ctx.Sess.Srv
-	srv.mu.Lock()
-	peers := make([]*Session, 0, len(srv.sessions))
-	for _, sess := range srv.sessions {
-		if sess != nil && !sess.Closed() {
-			peers = append(peers, sess)
-		}
+	srv.locationMu.Lock()
+	if !locationKnown(ctx.Sess) || ctx.Sess.Closed() {
+		srv.locationMu.Unlock()
+		return nil, true
 	}
-	srv.mu.Unlock()
-	if int64(len(peers)) > users {
-		users = int64(len(peers))
-	}
+	level := srv.currentLevel(ctx.Sess.Userid)
+	channel := sessChannel(ctx.Sess).Name
+	peers := srv.locationPeers(level, channel)
+	srv.locationMu.Unlock()
+	users := locationPlayerCount(peers)
 	for _, sess := range peers {
-		sess.Push(24, 27, buildChatEchoPush(loc, msg, uint64(ctx.Sess.Userid), uint32(users)))
+		sess.queueLocationPush(level, channel, 27, buildChatEchoPush("", msg, uint64(ctx.Sess.Userid), uint32(users)))
 	}
 	return nil, true // fire-and-forget，不返回响应
 }
