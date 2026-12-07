@@ -599,9 +599,6 @@ func (s *Server) filterFishBaitSet(loc string, ids []string, keys []string, weig
 		best := 0.0
 		preferred := 0
 		hasRule := len(r.allow) > 0
-		// scoreFloor 只由「拟饵饵型证据救回」写入：这类饵保留在中档，
-		// 不能因为 companion 或本图历史记录被顶回满档。
-		scoreFloor := 0.0
 		// 先扫一遍候选池，确认规则是否至少放行了一款饵。整条规则因为翻译差异
 		// 一条都没对上时，才允许 companion 证据越级给满档；只要清单里还有
 		// 合法饵，证据就不能绕过白名单（红虫 1.08 vs 兜底 0.086 那类问题）。
@@ -625,6 +622,9 @@ func (s *Server) filterFishBaitSet(loc string, ids []string, keys []string, weig
 			if baitBlockedByRule(r, c, b) {
 				continue
 			}
+			// scoreFloor 只属于当前这款饵：同一只鱼在前的稀疏饵被饵型证据救回，
+			// 不能让后面有强单品证据的饵也被锁在中档，也不能抬高后面的弱证据饵。
+			scoreFloor := 0.0
 			allowed := allowedFlags[j]
 			// 食性证据分级（specs/changes/bait-evidence-threshold）：rf4records 实测占比
 			// 优先，companion tier/evidence 兜底；四档放行。

@@ -87,6 +87,15 @@ func TestLureTypeEvidenceKeepsSparseSingleLure(t *testing.T) {
 	if !(a > b) {
 		t.Fatalf("满档应高于救回中档: %f %f", a, b)
 	}
+
+	// 同一只鱼、同一组多钩饵里，先处理的稀疏饵被饵型证据救回后，不能把
+	// 后面单项强证据的饵也锁在 0.35 中档。鱼权重取组内最大值，应仍是满档。
+	keys, w := s.filterFishBaitSet("rules-test",
+		[]string{"rule_lure_spin2", "rule_lure_spin1"}, []string{"c.roach"},
+		[]float64{1}, now, fishRollContext{cache: cache})
+	if len(keys) != 1 || w[0] < 1 {
+		t.Fatalf("饵型救回不能污染后续强证据饵的满档，keys=%v weights=%v", keys, w)
+	}
 }
 
 func TestLureTypeEvidenceRejectsUnknownType(t *testing.T) {
