@@ -299,6 +299,7 @@ func (s *Session) flushPlaytime(now time.Time) {
 		return
 	}
 	s.playMu.Lock()
+	defer s.playMu.Unlock()
 	if s.playFlushedAt.IsZero() {
 		s.playFlushedAt = s.startedAt
 		if s.playFlushedAt.IsZero() {
@@ -307,14 +308,16 @@ func (s *Session) flushPlaytime(now time.Time) {
 	}
 	secs := int64(now.Sub(s.playFlushedAt) / time.Second)
 	if secs < 1 {
-		s.playMu.Unlock()
 		return
 	}
-	s.playFlushedAt = s.playFlushedAt.Add(time.Duration(secs) * time.Second)
-	s.playMu.Unlock()
+	next := s.playFlushedAt.Add(time.Duration(secs) * time.Second)
 	if err := s.Srv.DB.AddPlaySecondsKV(s.Srv.dbCtx(), s.Userid, secs); err != nil && s.log != nil {
 		s.log.Warn("在线时长累计失败", "err", err)
+		return
 	}
+	// 写成功后才推进水位。数据库短暂失败时保留这段时长，下一次 flush 会把
+	// 它和后续区间一起补写，不能因为一次写入失败把玩家在线时间永久吞掉。
+	s.playFlushedAt = next
 }
 
 // Close 关闭会话（幂等）。

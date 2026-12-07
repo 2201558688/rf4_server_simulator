@@ -25,6 +25,13 @@ func TestSocialUserProfileCarriesStatsForOtherPlayer(t *testing.T) {
 	if err := env.db.AddPlaySecondsKV(ctx, 200, 2*3600); err != nil {
 		t.Fatal(err)
 	}
+	for _, order := range []string{"profile-order-1", "profile-order-2"} {
+		if _, err := env.db.SQL.ExecContext(ctx,
+			`INSERT INTO cafe_order_completion(uid,order_id,reward_cents,fish_guids_json,completed_at) VALUES(?,?,?,?,?)`,
+			200, order, 100, "[]", 1); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := env.db.CatchLogInsert(ctx, 200, "loc", 0, "bream", "bream", 1000,
 		0.3, "keep", "worm_01", 1, 10, 20, "level_001_lake"); err != nil {
 		t.Fatal(err)
@@ -48,6 +55,9 @@ func TestSocialUserProfileCarriesStatsForOtherPlayer(t *testing.T) {
 	}
 	if days := int64(u64Of(f1.Fields[0].Num)) / 1440; days != 2 {
 		t.Fatalf("f1.f0/1440 应为在线小时 2，实得 %d（f0=%d）", days, int64(u64Of(f1.Fields[0].Num)))
+	}
+	if got := f1.Fields[5].U32(); got != 2 {
+		t.Fatalf("f1.f5 应为被查看玩家的咖啡订单数 2，实得 %d", got)
 	}
 
 	// f2 = 321：鱼统计主体，鱼列表容器必须是 args("129") 而不是 null。

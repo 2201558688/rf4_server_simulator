@@ -114,3 +114,34 @@ func TestFlushPlaytimeAccumulates(t *testing.T) {
 		t.Fatalf("不足 1 秒不应落库，实得 %d", got)
 	}
 }
+
+// TestFlushPlaytimeRetriesAfterWriteFailure 固定失败重试语义：数据库瞬时失败
+// 不能推进“已落库水位”，否则这段在线时长会永久丢失。
+func TestFlushPlaytimeRetriesAfterWriteFailure(t *testing.T) {
+	srv, db := newEconomyTxTestServer(t)
+	const uid = int64(3606)
+	if _, err := db.EnsureProfile(t.Context(), uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.Exec(`
+		CREATE TRIGGER fail_playtime BEFORE INSERT ON kv
+		WHEN NEW.k = 'play_seconds:3606'
+		BEGIN SELECT RAISE(ABORT, 'playtime failed'); END`); err != nil {
+		t.Fatal(err)
+	}
+
+	base := time.Now()
+	sess := &Session{ID: 1, Userid: uid, Srv: srv, log: logging.Discard(), startedAt: base}
+	sess.flushPlaytime(base.Add(90 * time.Second))
+	if got := db.PlaySeconds(t.Context(), uid); got != 0 {
+		t.Fatalf("失败写入不应落库，实得 %d 秒", got)
+	}
+
+	if _, err := db.SQL.Exec(`DROP TRIGGER fail_playtime`); err != nil {
+		t.Fatal(err)
+	}
+	sess.flushPlaytime(base.Add(91 * time.Second))
+	if got := db.PlaySeconds(t.Context(), uid); got != 91 {
+		t.Fatalf("恢复后应补写全部 91 秒，实得 %d", got)
+	}
+}
