@@ -385,18 +385,19 @@ type RolledFish struct {
 	HuntStage        int  // 发鱼时的鱼猎阶段；用于结算保底，不随入护时状态变化
 	HuntStageKnown   bool
 
-	FishGUID string
-	Species  string
-	Grade    int64
-	WeightG  int64
-	LengthM  float64
-	XP       int64
-	Silver   int64
-	LocLevel string
-	Stamina  float64 // obj27#05 搏鱼体力池；0=按体重和已验证兜底比例计算
-	Force    float64 // obj27#08 拉力；0=按体重和已验证比例计算
-	NamedID  string  // 被命名鱼
-	Name     string
+	FishGUID   string
+	Species    string
+	Grade      int64
+	WeightG    int64
+	LengthM    float64
+	XP         int64
+	Silver     int64
+	LocLevel   string
+	LocChannel string  // Chat zone at bite time; persisted with the fish.
+	Stamina    float64 // obj27#05 搏鱼体力池；0=按体重和已验证兜底比例计算
+	Force      float64 // obj27#08 拉力；0=按体重和已验证比例计算
+	NamedID    string  // 被命名鱼
+	Name       string
 	// DepthCM/OnBoat 是咬钩瞬间的钓深与船只状态，只供资格判定读取；随
 	// pending_json 持久化，重启恢复后仍按咬钩时条件判定。
 	DepthCM int64
@@ -3590,6 +3591,7 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 		f.HappyHour, f.HappyHourKnown = sess.currentHappyHour().Active, true
 		st.Armed = nil
 		f.LocLevel = s.currentLevel(uid)
+		f.LocChannel = sessChannel(sess).Name
 		f.DepthCM = st.effectiveBaitDepthCMLocked(now)
 		// 海钓的扬程优先由 17/12 设置的钓深（st.DepthCM）表达；未设置时才用上面
 		// 的有效饵深——P1-1 撤销海钓保护后，海钓路亚（50–54）同样消费 14/7 的
@@ -3784,6 +3786,7 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 	}
 	f.HappyHour, f.HappyHourKnown = sess.currentHappyHour().Active, true
 	f.LocLevel = s.currentLevel(uid)
+	f.LocChannel = sessChannel(sess).Name
 	f.DepthCM = baitDepthCM
 	// 海钓优先用 17/12 设置的钓深；未设置时保留上面的有效饵深（海钓路亚自 P1-1
 	// 起可能是 14/7 f1 的真实深水实测值，不再限于 5m 模型）。
@@ -4032,16 +4035,44 @@ func (s *Server) notifyFishLanded(sess *Session, f *RolledFish, newRecord bool) 
 	if sess == nil || f == nil {
 		return
 	}
-	// k25/k26/k03 是带参数的官方模板播报，依赖 401.f4 模板参数，默认启用。
-	// 管理员显式设置 fish_tv_kv=0 时退化为普通系统文本播报，避免客户端
-	// 解析模板缺参导致断连。
 	kind := fishAnnouncementKind(f.Grade)
-	if kind != 0 && s.tunableF("fish_tv_kv", 1) != 0 {
-		sess.pushChatProbe(27, kind, "", s.fishLandedKV(f))
+	if kind == 0 {
 		return
 	}
-	if text := s.fishLandedText(f, newRecord); text != "" {
-		sess.pushSystemChat(text)
+	level := f.LocLevel
+	if level == "" {
+		level = s.currentLevel(sess.Userid)
+	}
+	channel := f.LocChannel
+	if channel == "" {
+		channel = sessChannel(sess).Name
+	}
+	peers := s.locationPeers(level, channel)
+	if len(peers) == 0 && !sess.Closed() && s.currentLevel(sess.Userid) == level && sessChannel(sess).Name == channel {
+		peers = append(peers, sess)
+	}
+	if len(peers) == 0 {
+		return
+	}
+	text := ""
+	kv := s.tunableF("fish_tv_kv", 1) != 0
+	messageKind := 0
+	params := proto.Null()
+	if kv {
+		messageKind, text, params = kind, "", s.fishLandedKV(f)
+	} else {
+		text = s.fishLandedText(f, newRecord)
+	}
+	message := wiregen.MustMakeObj("lfbdbaffeai", map[int]*proto.Value{
+		0: proto.U32(uint32(messageKind)),
+		1: proto.StrVal(text),
+		2: proto.U32(uint32(sess.Userid)),
+		3: proto.U64(uint64(proto.WindowsFiletimeNow())),
+		4: params,
+	})
+	body := proto.Args524(message, proto.StrVal(""), proto.U32(locationPlayerCount(peers)))
+	for _, peer := range peers {
+		peer.queueLocationPush(level, channel, 27, body)
 	}
 }
 
@@ -4215,9 +4246,7 @@ func (s *Server) liveSessionByUID(uid int64) *Session {
 // 进程重启后也不会默认回到 1 图。无效地图统一回退出生图。
 func (s *Server) currentLevel(uid int64) string {
 	if v, ok := s.levelByUID(uid); ok {
-		v = travelLevelKey(v)
-		s.setLevel(uid, v)
-		return v
+		return travelLevelKey(v)
 	}
 	if s.DB != nil {
 		if loc, err := s.DB.GetPlayerLocation(s.dbCtx(), uid); err == nil && loc != nil {

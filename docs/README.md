@@ -2,6 +2,8 @@
 
 仓库根目录的 [README](../README.md) 是项目入口，本文档目录汇总部署、实现、玩法和开发资料。
 
+公开文档站：[中文](https://openfishercommunity.github.io/rf4_server_simulator/) · [English](https://openfishercommunity.github.io/rf4_server_simulator/en/)
+
 ## 使用与部署
 
 - [部署指南](deploy.md)：构建、配置、初始化、启动、客户端接入与安全约束。
@@ -44,7 +46,7 @@
 
 - [商店目录](shop_catalog.md)：货架解析顺序、覆盖规则与支持范围。
 - [个人中心](portal.md)：角色资料、余额、会员购买与身份边界。
-- [咖啡厅订单](cafe_orders.md)：订单生成、交单事务与迁移兼容说明。
+- [咖啡厅订单](cafe_orders.md)：订单生成、后台悬赏覆盖、交单事务与迁移兼容说明。
 
 ## 开发与协议
 
