@@ -23,7 +23,6 @@ build:
 	@for c in $(CMDS); do \
 		$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN)/$$c.exe ./cmd/$$c || exit 1; \
 	done
-	$(GO) build -trimpath -ldflags "$(LDFLAGS) -H=windowsgui" -o $(BIN)/launcher.exe ./cmd/launcher
 ifeq ($(OFFLINE_TOOLS),1)
 	$(GO) build -trimpath -ldflags "$(LDFLAGS) -H=windowsgui" -o "启动游戏.exe" ./cmd/local-launcher
 endif

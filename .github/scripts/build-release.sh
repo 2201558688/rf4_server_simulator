@@ -13,6 +13,11 @@ if [[ ! "${COMMIT_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
   echo "usage: $0 <vX.Y.Z tag> <40-character-commit-sha>" >&2
   exit 2
 fi
+OFCL_PACKAGE="${OFCL_PACKAGE:-${3:-}}"
+if [[ -z "${OFCL_PACKAGE}" || ! -f "${OFCL_PACKAGE}" ]]; then
+  echo "OFCL_PACKAGE is required (argument 3 or environment)" >&2
+  exit 2
+fi
 
 SHORT_SHA="${COMMIT_SHA:0:7}"
 BUILD_NUM_TS="$(date -u +%Y%m%d%H%M%S)"
@@ -61,8 +66,6 @@ for command in gateway gameserver admin seed; do
   GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "${LDFLAGS}" \
     -o "${STAGE}/bin/${command}.exe" "./cmd/${command}"
 done
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "${LDFLAGS} -H=windowsgui" \
-  -o "${STAGE}/bin/launcher.exe" ./cmd/launcher
 
 if [[ "${WITH_OFFLINE_TOOLS:-0}" == "1" ]]; then
   for command in import-character local-membership; do
@@ -86,6 +89,7 @@ sed \
   config.example.yaml > "${STAGE}/config.yaml"
 
 python3 tools/stage_preview.py "${STAGE}"
+bash .github/scripts/stage-ofcl-package.sh "${OFCL_PACKAGE}" "${STAGE}"
 
 # 制品内自带的 version.json：结构与仓库根完全一致（schema/stable/preview），
 # 只把本次构建写进 stable 通道，根文件里另一个通道原样带过去。
@@ -136,6 +140,7 @@ Commit: ${COMMIT_SHA}
 
 3. 启动
    双击“启动服务器.cmd”，或运行 bin\launcher.exe。
+   需要单独启动联机客户端时，双击“加入服务器.cmd”，或运行 bin\join.exe。
    统一控制中心：http://127.0.0.1:9500（运行控制 + 管理后台）
    初始管理员：admin / admin123
 
@@ -157,11 +162,12 @@ cat > "${RELEASE_NOTES}" <<EOF
 ## 包内内容
 
 - Windows x64 可执行程序与 launcher
+- 自动嵌入的 OFCL 客户端工具（launcher / join / join-config-key）
 - config.yaml 和 config.example.yaml
 - server_data 静态资产
 - certs 本地开发证书
 - README、LICENSE、docs
-- 快速开始.txt、启动服务器.cmd
+- 快速开始.txt、启动服务器.cmd、加入服务器.cmd
 - version.json（结构同仓库根：本次构建写进 stable 通道）
 
 ## 问题反馈

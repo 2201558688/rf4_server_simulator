@@ -2,7 +2,7 @@
 #
 # Usage:
 #   .\tools\build.ps1              # gameserver
-#   .\tools\build.ps1 gateway      # any of gameserver/gateway/seed/launcher
+#   .\tools\build.ps1 gateway      # any of gameserver/gateway/seed
 #   .\tools\build.ps1 all
 #
 # Important: keep -s -w. An unstripped 26MB build was blocked by Windows
@@ -36,17 +36,13 @@ try {
     if ($LASTEXITCODE -eq 0 -and $commitSha) { $commit = ([string]$commitSha).Trim() }
 } catch { }
 $ld = "-s -w -X 'rf4server/internal/buildinfo.Version=$version' -X 'rf4server/internal/buildinfo.BuildTs=$buildTs' -X 'rf4server/internal/buildinfo.GitCommit=$commit' -X 'rf4server/internal/buildinfo.SourceDir=$sourceDir'"
-$targets = if ($Target -eq 'all') { @('gateway', 'gameserver', 'seed', 'launcher') } else { @($Target) }
-
-if ($Target -eq 'all' -and (Test-Path 'bin/admin.exe')) {
-    Remove-Item -LiteralPath 'bin/admin.exe' -Force
-}
+$targets = if ($Target -eq 'all') { @('gateway', 'gameserver', 'seed') } else { @($Target) }
 
 if ($OfflineTools -and $Target -eq 'all') { $targets += @('import-character', 'local-membership', 'local-launcher') }
 foreach ($t in $targets) {
     $out = "bin/$t.exe"
     $flags = $ld
-    if ($t -in @('launcher', 'local-launcher')) { $flags += ' -H=windowsgui' }
+    if ($t -eq 'local-launcher') { $flags += ' -H=windowsgui' }
     if ($t -eq 'local-launcher') { $out = '启动游戏.exe' }
     & $go build -trimpath -ldflags $flags -o $out "./cmd/$t"
     if ($LASTEXITCODE -ne 0) { throw "build $t failed" }
