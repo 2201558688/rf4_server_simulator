@@ -1,6 +1,6 @@
 # 拟饵水层改用每型号设计潜深
 
-Status: ready
+Status: done
 
 ## Problem Statement
 
@@ -35,9 +35,9 @@ Status: ready
   刻度一致。`lureLayerFullScaleM = 5.0` 提为常量，替代散落的裸 `500`/`5`。
 - 类型表退化为族均值兜底：`lureTypeBaseline` 只提供 DiveDepth/反射/振动基线，
   且 DiveDepth 仅在无每型号证据时写入。
-- `lureAttributes` 新增 `DiveKnown bool`：区分"设计在水面"与"没有证据"。
-  0/缺失一律视为未知，回退族均值；未知类型无基线时保持 `DiveKnown=false`，
-  由 `effectiveLureLayer` 兜底中层 `.5`。
+- `lureAttributes` 不新增三态字段。`lureDesignDiveLayer` 用局部 `known` 返回值
+  区分"有每型号证据"与"无证据"；`0`/缺失一律视为未知并回退族均值，
+  未知类型无基线时仍由既有 `DiveDepth==0` + `effectiveLureLayer` 兜底中层 `.5`。
 - 删除 `lureAttributes.DiveDepthM`：全仓无赋值点，其唯一消费分支
   `DiveDepthM / spotEnv.DepthM` 用路亚族的**哈希模拟水深**当除数，同一枚饵会
   因落点不同换算出不同泳层（评审 P2-1 基准错位）。`fishLureWeight` 两侧统一在
@@ -56,7 +56,7 @@ Status: ready
 - 行为接缝：`rigWaterLayer` 对 1m 与 5.5m 饵给出 .20 与 1.0；底栖鱼软匹配因子
   被浅潜饵压低（< 深潜饵的一半）——这是玩家可见的原始症状。
 - 回归守卫：`fishLureWeight` 在落点模拟水深 2m 与 19m 下结果完全相同
-  （证明基准错位已消除）；`DiveKnown=false` 时 `effectiveLureLayer` 兜底 `.5`。
+  （证明基准错位已消除）；无 `DiveDepth` 证据时 `effectiveLureLayer` 兜底 `.5`。
 - 期望值来源：静态库实测字面量 + 型号名里的额定米数（`Raptor 60-8`=8、
   `Invader 35-1`=1），不是用实现再算一遍。
 - 回滚后变红：`lure_dive_depth_test.go` 全部用例失败。

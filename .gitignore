@@ -59,6 +59,3 @@ internal/gateway/gateway_ip_uids.json
 # 镜像内的预置 Docker 配置
 !/docker/config.yaml
 /docker/.env
-
-# Go 构建缓存（沙箱内使用工作区本地 GOCACHE）
-.gocache/
