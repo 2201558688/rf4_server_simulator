@@ -854,6 +854,7 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
 	st.LureAction = ""
 	st.LureLayer = 0 // 0=未知：无运动证据时判鱼走 runtime DiveDepth 兜底，不再恒走 .5
 	st.LureDive = 0
+	st.LureDepthCM = 0 // 新一杆清空上一杆实测饵深，未收到 14/7 前不沿用
 	st.LureType = ""
 	st.LurePulseCount = 0
 	st.LurePulseAt = time.Time{}
@@ -1268,8 +1269,27 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
 			if marineRigType(st.RigType) {
 				ctx.Sess.Srv.updateMarineLayerLocked(st, anim, now)
 			}
+			depthY, hasDepthY := float64(0), false
+			if isLure && o.FieldCount() > 1 && o.Field(1).Num != nil {
+				depthY = float64(math.Float32frombits(uint32(u64Of(o.Field(1).Num))))
+				hasDepthY = true
+			}
+			waterDepthM := float64(0)
+			if isLure && o.FieldCount() > 10 && o.Field(10).Num != nil {
+				waterDepthM = float64(math.Float32frombits(uint32(u64Of(o.Field(10).Num))))
+			}
+			depthLayer, useDepth := float64(0), false
+			if hasDepthY {
+				depthLayer, useDepth = lureLayerFromDepth(depthY, waterDepthM)
+			}
 			if isLure {
-				if anim != previousMask || st.LureLayerAt.IsZero() || now.Sub(st.LureLayerAt) >= 1500*time.Millisecond {
+				if useDepth {
+					// f1 是实测垂直坐标，f10 只参与当帧相对水层换算；
+					// 绝对饵深当场算成 cm 存结果，不把当帧水深存成状态。
+					st.LureLayer = depthLayer
+					st.LureDepthCM = int64(math.Round(-depthY * 100))
+					st.LureLayerAt = now
+				} else if anim != previousMask || st.LureLayerAt.IsZero() || now.Sub(st.LureLayerAt) >= 1500*time.Millisecond {
 					st.LureLayer = lureLayerFromMotion(anim, st.LureLayer, st.LureDive)
 					st.LureLayerAt = now
 				}

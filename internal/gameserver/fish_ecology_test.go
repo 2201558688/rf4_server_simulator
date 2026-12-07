@@ -503,3 +503,90 @@ func TestFloatEcologyContinuousAtToleranceEdge(t *testing.T) {
 		}
 	}
 }
+
+// 14/7 f1 是钩体垂直坐标（负值在水下），f10 是当前水域深度。LureLayer 的
+// 语义是水面 0 / 水底 1，所以必须用 f1/f10 归一化，而不是固定分母。
+// 抓包证据：勺子 f1=-3.95、f10=3.967；深水杆 -10.4/10.43；高点收回 +1.58。
+func TestLureLayerFromDepthUsesMeasuredVerticalPosition(t *testing.T) {
+	cases := []struct {
+		y, waterM, want float64
+		ok              bool
+	}{
+		{-0.81, 3.983, .2034, true},
+		{-3.95, 3.967, .9957, true},
+		{-10.4, 10.43, .9971, true},
+		{-1.5, 3.9, .3846, true},
+		{-3.95, 0, .79, true}, // f10 缺失才退到 5m 固定分母
+		{-0.01, 4, 0, false},
+		{0, 4, 0, false},
+		{1.58, 4, 0, false},
+	}
+	for _, tc := range cases {
+		got, ok := lureLayerFromDepth(tc.y, tc.waterM)
+		if ok != tc.ok || math.Abs(got-tc.want) > 1e-3 {
+			t.Errorf("lureLayerFromDepth(%g,%g) = (%g,%v), want (%g,%v)", tc.y, tc.waterM, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestFishingStepLureLayerPrefersDepthOverMotion(t *testing.T) {
+	srv, _ := newDetachTestServer(t)
+	sess := newProbeSess(srv)
+	st := srv.stateFor(sess.Userid)
+	st.mu.Lock()
+	st.RigType = 5
+	st.LureLayer = .9
+	st.LureDive = .1
+	st.mu.Unlock()
+
+	sendStep := func(y, waterM float64) {
+		t.Helper()
+		fields := make([]proto.Field, 11)
+		for i := range fields {
+			fields[i] = proto.Field{Op: "U32", Num: ptrU64(0)}
+		}
+		fields[1] = proto.Field{Op: "U32", Num: ptrU64(uint64(math.Float32bits(float32(y))))}
+		fields[6] = proto.Field{Op: "STR", Str: strPtr("lvl3_20")}
+		fields[10] = proto.Field{Op: "U32", Num: ptrU64(uint64(math.Float32bits(float32(waterM))))}
+		if _, ok := hFishingStep(&Ctx{Sess: sess, Main: 14, Sub: 7,
+			Tree: proto.Args524(proto.Obj("lobemkloehp", 0, fields...)), DecodeOK: true, Log: logging.Discard()}); !ok {
+			t.Fatal("14/7 未处理")
+		}
+	}
+
+	// 勺子抓包最深帧：f5=0 但 f1=-3.95、f10=3.967，应接近水底 .996，
+	// 而不是上一帧 .9，也不是固定 5m 分母得到的 .79。
+	sendStep(-3.95, 3.967)
+	st.mu.Lock()
+	layer, depthCM := st.LureLayer, st.LureDepthCM
+	st.mu.Unlock()
+	if math.Abs(layer-.9957) > 1e-3 {
+		t.Fatalf("14/7 f1=-3.95/f10=3.967 应取接近水底的 .996，得到 %f", layer)
+	}
+	if depthCM != 395 {
+		t.Fatalf("14/7 f1=-3.95 应当场算绝对饵深 395cm，得到 %d", depthCM)
+	}
+
+	// 高点收回水面：f1 转正后不再覆盖，保持上一帧深度层，不回退到运动位。
+	sendStep(1.58, 3.967)
+	st.mu.Lock()
+	layer = st.LureLayer
+	st.mu.Unlock()
+	if math.Abs(layer-.9957) > 1e-3 {
+		t.Fatalf("14/7 f1 在水面以上不得改写水层，得到 %f", layer)
+	}
+}
+
+// 14/7 当场用 f1 算绝对饵深，f10 只用于相对水层，不作为状态保存。
+// 勺子抓包 f1=-3.95、f10=3.967 → 相对 .9957 → 绝对 395cm。
+func TestEffectiveBaitDepthUsesMeasuredDepth(t *testing.T) {
+	now := time.Now()
+	st := &FishState{RigType: 5, LureLayer: .9957, LureDepthCM: 395}
+	if got := st.effectiveBaitDepthCMLocked(now); got != 395 {
+		t.Fatalf("14/7 实测饵深应直接返回 395cm，得到 %d", got)
+	}
+	st.LureDepthCM = 0
+	if got := st.effectiveBaitDepthCMLocked(now); got != 498 {
+		t.Fatalf("无 f1 证据才退旧口径 .9957×5m = 498cm，得到 %d", got)
+	}
+}

@@ -680,3 +680,22 @@ func lureLayerFromMotion(mask uint32, previous, dive float64) float64 {
 	}
 	return normalizeWaterLayer(layer)
 }
+
+// lureDepthModelMaxM 是 f10（当前水域深度）缺失时的兜底分母。LureLayer 语义是
+// 从水面(0)到水底(1)的相对位置，正常必须用 14/7 f10 的实际水深归一化。
+const lureDepthModelMaxM = 5.0
+
+// lureLayerFromDepth 把 14/7 f1（钩体垂直坐标，负值在水面以下）与 f10（当前
+// 水域深度）换算成 LureLayer = 实测深度 / 水域深度，直接表示"距水底多近"。
+// y 在水面以上或不可解释时返回 false，调用方回退到运动位推导；f10 无效时
+// 才退到 5m 固定分母。f1/f10 都是实测值，不再套用名义泳层 dive+.15 的钳制。
+func lureLayerFromDepth(y, waterDepthM float64) (float64, bool) {
+	if math.IsNaN(y) || math.IsInf(y, 0) || y >= -0.05 {
+		return 0, false
+	}
+	denom := waterDepthM
+	if math.IsNaN(denom) || math.IsInf(denom, 0) || denom <= 0.05 {
+		denom = lureDepthModelMaxM
+	}
+	return normalizeWaterLayer(-y / denom), true
+}

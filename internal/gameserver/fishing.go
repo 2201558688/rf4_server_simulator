@@ -64,6 +64,7 @@ type FishState struct {
 	LureAction      string  // 已识别的运动状态；未知时为空
 	LureLayer       float64 // 0=水面，1=水底；路亚实时水层
 	LureDive        float64 // 仅进程内：当前拟饵名义泳层（loadLureAttributes 的 DiveDepth），0=未知；钳制运动推导值并作抛竿种子
+	LureDepthCM     int64   // 14/7 f1 实测绝对饵深（cm），0=未知；每帧覆盖，新一杆清零
 	LureType        string  // 仅进程内：当前拟饵类型名（loadLureAttributes 的 Type，如 jerkbait/pilker），pace 复合分用；随 14/1 播种，换饵不刷新（与 PaceScore 同口径）
 	LureStateAt     time.Time
 	LureLayerAt     time.Time
@@ -201,8 +202,12 @@ func (st *FishState) effectiveBaitDepthCMLocked(now time.Time) int64 {
 		return 0
 	}
 	if rigTypeLureFamily[st.RigType] {
-		// LureLayer=0 为"未知"态（复审 P3）：按种子 LureDive 兜底，再退旧中层 250cm，
-		// 避免无证据饵落库 0cm 污染 qualification 深度判定。
+		// 14/7 f10 是当帧钩位的水深，不是整片水域常量；14/7 处理器当场用
+		// f1 算出绝对饵深存 LureDepthCM，这里只消费结果，不存 f10 本身。
+		if st.LureDepthCM > 0 {
+			return st.LureDepthCM
+		}
+		// 无 f1 证据时退回旧口径：相对水层 × 5m 模型上限，或名义泳层。
 		if st.LureLayer > 0 {
 			return int64(math.Round(normalizeWaterLayer(st.LureLayer) * 500))
 		}
