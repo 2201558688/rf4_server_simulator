@@ -180,6 +180,58 @@ func TestCafeNativeFlowPaysAndPushesRemoval(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(deepGUIDs(push), gs) {
 		t.Fatalf("移除推送错误: %+v %v", push, err)
 	}
+	// 交单后还要重推 20/3 订单列表：面板上的「已完成」读的是 jbfajcjlfek.f3，
+	// 只推 2/1 与 4/21 时客户端仍持交单前快照，玩家看到的数量不会变。
+	lotsPush := waitPushCmd(t, fc, 20, 3, 3*time.Second)
+	if lotsPush == nil {
+		t.Fatal("交单后缺少 20/3 订单列表重推")
+	}
+	lots, _, err := proto.DecodeValue(lotsPush.Body, 0, table)
+	if err != nil || lots.ArgCodeStr() != "110" || lots.ArgCount() != 10 {
+		t.Fatalf("20/3 重推内容错误: %+v %v", lots, err)
+	}
+	hit := false
+	for i := 0; i < lots.ArgCount(); i++ {
+		it := lots.ArgItem(i)
+		if it.Field(0).Hex != o.Field(0).Hex {
+			continue
+		}
+		hit = true
+		if f3 := it.Field(3); f3.Num == nil || *f3.Num != 1 {
+			t.Fatalf("20/3 重推后该单已完成标记=%v，期望 1", f3.Num)
+		}
+	}
+	if !hit {
+		t.Fatal("20/3 重推列表里找不到刚交付的订单")
+	}
+	// 同一 call_id 命中的是统一请求回执，不会再次执行 hCafeSubmit。回执重放
+	// 也必须补发当前订单快照，否则重连/重试后客户端仍可能保留交单前列表。
+	fc.SendRequest(801, 20, 4, body...)
+	replayedResp := fc.WaitResponse(3 * time.Second)
+	if replayedResp == nil || replayedResp.CallID != 801 {
+		t.Fatalf("同一 call_id 回执响应错误: %+v", replayedResp)
+	}
+	replayedLots := waitPushCmd(t, fc, 20, 3, 3*time.Second)
+	if replayedLots == nil {
+		t.Fatal("同一 call_id 回执重放后缺少 20/3 订单列表重推")
+	}
+	replayedList, _, err := proto.DecodeValue(replayedLots.Body, 0, table)
+	if err != nil || replayedList.ArgCodeStr() != "110" || replayedList.ArgCount() != 10 {
+		t.Fatalf("回执重放 20/3 内容错误: %+v %v", replayedList, err)
+	}
+	hit = false
+	for i := 0; i < replayedList.ArgCount(); i++ {
+		it := replayedList.ArgItem(i)
+		if it.Field(0).Hex == o.Field(0).Hex {
+			hit = true
+			if f3 := it.Field(3); f3.Num == nil || *f3.Num != 1 {
+				t.Fatalf("回执重放后该单已完成标记=%v，期望 1", f3.Num)
+			}
+		}
+	}
+	if !hit {
+		t.Fatal("回执重放 20/3 列表里找不到刚交付的订单")
+	}
 	p1, _ := db.GetProfile(ctx, uid)
 	if p1.Silver != p0.Silver+reward {
 		t.Fatal("钱包未同步")
