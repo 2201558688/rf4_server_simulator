@@ -7,7 +7,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from stage_ofcl_package import stage
+from stage_ofcl_package import join_entrypoint_bytes, stage
 
 
 def make_package(path, root="OFCL-preview", separator="/"):
@@ -51,6 +51,7 @@ class StageOFCLPackageTest(unittest.TestCase):
             join = json.loads((target / "bin" / "join.json").read_text(encoding="utf-8"))
             self.assertEqual(join["config_url"], "https://127.0.0.1:443/.well-known/rf4-join.json")
             self.assertEqual(len(join["config_key"]), 44)
+            self.assertEqual(join["account"], "player")
 
             manifest = json.loads((target / "ofcl-package.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["source_release_tag"], "preview-test")
@@ -60,7 +61,7 @@ class StageOFCLPackageTest(unittest.TestCase):
             )
             self.assertEqual(
                 (target / "加入服务器.cmd").read_bytes(),
-                b'@echo off\r\ncd /d "%~dp0"\r\nstart "" "bin\\join.exe"\r\n',
+                join_entrypoint_bytes(),
             )
 
     def test_reuses_existing_config_key(self):

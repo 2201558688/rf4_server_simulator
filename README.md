@@ -38,13 +38,14 @@
 完整 zip 已自动嵌入对应通道的最新 OFCL 客户端工具，包括 `bin\launcher.exe`、`bin\join.exe`、`bin\join-config-key.exe` 和与本机服务端匹配的 `bin\join.json`，不需要再单独下载或手工拼包。
 
 1. 前往 [Releases](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest)，下载名称以 `windows-amd64.zip` 结尾的发布包，完整解压；不要选择 `Source code`。
-2. 准备 **4.0.25034** 客户端，按照包内的 `快速开始.txt` 完成本机证书信任与 hosts 设置。详细步骤见[发布包与客户端接入指南](docs/deploy.md#使用-windows-发布包)。
-3. 双击 `启动服务器.cmd`，或运行 `bin\launcher.exe`；需要打开联机客户端时双击 `加入服务器.cmd`。打开[本地控制中心](http://127.0.0.1:9500/)，等待游戏服务就绪；首次运行会自动初始化本地数据。
-4. 在控制中心保存 `rf4_x64.exe` 的路径，然后点击「启动游戏」。角色和玩法参数可在同一控制中心的管理后台中调整。
+2. 准备 **4.0.25034** 客户端。解压后的 `快速开始.txt` 是该版本唯一的新手操作顺序，README 只说明选择路径。
+3. 双击 `启动服务器.cmd`（等价于运行 `bin\launcher.exe`），等待[本地控制中心](http://127.0.0.1:9500/)就绪。这个入口只负责初始化、启动和监管服务端，不会替你登录游戏。
+4. 双击 `加入服务器.cmd`（等价于运行 `bin\join.exe`）。本地游玩使用 `127.0.0.1:443`，默认玩家账号 `player` / `player123`；局域网联机则填写服主提供的地址。登录器会准备证书、hosts 和游戏会话并启动客户端，UAC 提示出现时请允许。
+5. 需要管理角色或玩法参数时，从控制中心进入管理后台：`http://127.0.0.1:9500/admin/`。Windows 完整包默认管理员为 `admin` / `admin123`。
 
 想体验最近合入的功能，可在[全部发布](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases)中选择标记为 **Pre-release** 的 Preview。预览版更新更快，也可能包含尚待充分验证的改动。更新前请备份存档和配置，详见[数据与备份](docs/deploy.md#数据)。
 
-### Docker 或源码运行
+### Docker 或源码开发
 
 在仓库根目录，使用 Compose 启动服务端：
 
@@ -54,7 +55,7 @@ docker compose -f docker/compose.yaml up -d --build --wait
 
 Docker 模式的管理后台为 `http://127.0.0.1:8080/`，客户端需另行配置和启动。平台要求、存档与接入步骤见 [Docker Compose 指南](docker/README.md)；另有 [Docker 单容器方案](DOCKER.md)，两种方案任选其一。
 
-自行编译、配置和手动启动，请阅读[部署指南](docs/deploy.md)。
+仓库根目录的 `开发启动服务端.cmd` 和 `开发打包服务端.cmd` 只面向源码开发者，要求 Go **1.27.3+**，产物不包含 OFCL launcher/join，不能替代 Release/Preview 的 Windows 完整包。自行编译、配置和手动启动，请阅读[部署指南](docs/deploy.md)。
 
 ## 当前进展
 

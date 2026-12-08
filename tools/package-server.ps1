@@ -2,8 +2,11 @@
 #
 # 与 build.ps1 的区别：
 #   build.ps1 构建仓库内的服务端命令；
-#   本脚本还附带部署所需的配置、静态库、启动脚本和构建清单。
+#   本脚本还附带部署所需的配置、静态库、开发启动脚本和构建清单。
 #   两者都产出 gateway + gameserver + admin + seed，并把版本号/构建时间/提交号编进二进制。
+#
+# 本脚本生成的是“仅服务端”开发包，不包含 OFCL launcher/join，
+# 不能替代 GitHub Release/Preview 生成的 Windows 完整玩家包。
 #
 # 用法：
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools/package-server.ps1
@@ -68,6 +71,8 @@ if ($Clean -and (Test-Path -LiteralPath $OutDir)) {
     Write-OK '已清空'
 }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+$binOut = Join-Path $OutDir 'bin'
+New-Item -ItemType Directory -Force -Path $binOut | Out-Null
 
 # ---- 编译三个服务端程序 ----
 Write-Step '编译'
@@ -76,7 +81,7 @@ Write-Step '编译'
 $targets = @('gateway', 'gameserver', 'admin')
 $built = @{}
 foreach ($name in $targets) {
-    $out = Join-Path $OutDir "$name.exe"
+    $out = Join-Path $binOut "$name.exe"
     & go build -trimpath -ldflags $ldflags -o $out "./cmd/$name"
     if ($LASTEXITCODE -ne 0) { Fail "编译 $name 失败（exit $LASTEXITCODE）" }
     $hash = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLower()
@@ -89,7 +94,7 @@ foreach ($name in $targets) {
 Write-Step '附带运行文件'
 
 # seed 是初始化工具（首次建库、导入静态配置），部署包必须带上。
-$seedOut = Join-Path $OutDir 'seed.exe'
+$seedOut = Join-Path $binOut 'seed.exe'
 & go build -trimpath -ldflags $ldflags -o $seedOut ./cmd/seed
 if ($LASTEXITCODE -ne 0) { Fail "编译 seed 失败（exit $LASTEXITCODE）" }
 $seedHash = (Get-FileHash -LiteralPath $seedOut -Algorithm SHA256).Hash.ToLower()
@@ -120,16 +125,18 @@ if (-not $NoVendor) {
     Write-Warn '按 -NoVendor 跳过 server_data'
 }
 
-# 启动脚本：直接复用仓库里的那一份，避免两处逻辑漂移。
+# 开发启动脚本：放进 tools/，与源码仓库布局保持一致。
+$toolsOut = Join-Path $OutDir 'tools'
+New-Item -ItemType Directory -Force -Path $toolsOut | Out-Null
 $starter = Join-Path $root 'tools\start-server.ps1'
 if (Test-Path -LiteralPath $starter) {
-    Copy-Item -LiteralPath $starter -Destination (Join-Path $OutDir 'start-server.ps1') -Force
-    Write-OK 'start-server.ps1'
+    Copy-Item -LiteralPath $starter -Destination (Join-Path $toolsOut 'start-server.ps1') -Force
+    Write-OK 'tools\start-server.ps1'
 }
-$starterCmd = Join-Path $root '一键启动服务端.cmd'
+$starterCmd = Join-Path $root '开发启动服务端.cmd'
 if (Test-Path -LiteralPath $starterCmd) {
-    Copy-Item -LiteralPath $starterCmd -Destination (Join-Path $OutDir '一键启动服务端.cmd') -Force
-    Write-OK '一键启动服务端.cmd'
+    Copy-Item -LiteralPath $starterCmd -Destination (Join-Path $OutDir '开发启动服务端.cmd') -Force
+    Write-OK '开发启动服务端.cmd'
 }
 
 # ---- 构建清单 ----
@@ -157,7 +164,7 @@ if ($Zip) {
     Write-Step '打包 zip'
     $zipPath = "$OutDir.zip"
     if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
-    Compress-Archive -Path (Join-Path $OutDir '*') -DestinationPath $zipPath -CompressionLevel Optimal
+    Compress-Archive -Path $OutDir -DestinationPath $zipPath -CompressionLevel Optimal
     $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLower()
     $zipSize = (Get-Item -LiteralPath $zipPath).Length
     Write-OK ("{0}  {1:N0} 字节  sha256 {2}" -f (Split-Path $zipPath -Leaf), $zipSize, $zipHash)
@@ -166,9 +173,9 @@ if ($Zip) {
 Write-Step '完成'
 Write-Host ''
 Write-Host "  产物目录  $OutDir" -ForegroundColor White
-Write-Host "  服务端程序 gateway.exe / gameserver.exe / admin.exe / seed.exe" -ForegroundColor Gray
+Write-Host "  服务端程序 bin\gateway.exe / bin\gameserver.exe / bin\admin.exe / bin\seed.exe" -ForegroundColor Gray
+Write-Host '  这是仅服务端开发包；完整 Windows 玩家包只由 GitHub Release/Preview 生成。' -ForegroundColor Yellow
 Write-Host ''
 Write-Host '  部署到目标机器后：' -ForegroundColor Gray
 Write-Host '    1) 复制 config.example.yaml 为 config.yaml，替换 psk / jwt_secret / password 等占位值' -ForegroundColor Gray
-Write-Host '    2) 运行 seed.exe -config config.yaml 初始化数据库' -ForegroundColor Gray
-Write-Host '    3) 运行 一键启动服务端.cmd（或 tools/start-server.ps1）' -ForegroundColor Gray
+Write-Host '    2) 运行 开发启动服务端.cmd；首次启动会自动执行 seed 并打开独立管理后台 127.0.0.1:8080' -ForegroundColor Gray
