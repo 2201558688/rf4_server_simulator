@@ -54,6 +54,9 @@ type Server struct {
 	sessions   map[uint64]*Session // 网关 sid -> 会话
 	byToken    map[string]*Session // 活跃会话（重连接管）
 
+	revokedMu     sync.Mutex
+	revokedTokens map[string]revokedGatewayToken
+
 	callMu  sync.Mutex
 	callSeq map[string]uint64 // token -> 已分配的最大推送 call_id
 
@@ -297,6 +300,14 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
 	userid := op.Userid
 	if userid <= 0 {
 		userid = useridFromToken(op.Token)
+	}
+	if reason, revoked := s.revokedGatewayTokenReason(op.Token); revoked {
+		if err := c.WriteRecord(tunnel.TypeClose, sid, []byte(reason)); err != nil {
+			s.log.Warn("拒绝迟到会话失败", "sid", sid, "reason", reason, "err", err)
+		} else {
+			s.log.Info("拒绝迟到会话：凭据已吊销", "sid", sid, "uid", userid, "reason", reason)
+		}
+		return
 	}
 	sess := newSession(s, sid, op.Token, userid, c)
 

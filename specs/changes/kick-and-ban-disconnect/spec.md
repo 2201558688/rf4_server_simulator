@@ -37,10 +37,10 @@ Status: done
   - 不新增数据表、不新增数据库迁移，完全基于现有 `profile.banned`、`gw_token`、`gw_handoff`、`admin_queue` 结构。
 - **管理端（`internal/admin/admin_write.go`、`internal/admin/api.go`）**：
   - `adminWrite` 增加同事务前置写入 `exec(...)`，使业务表更新/凭据吊销与审计行、队列指令同提交同回滚。
-  - `handleKick` 同事务吊销目标玩家令牌与重连状态并入队 `{"op":"kick","uid":N,"reason":"admin_kick"}`；`handleBan` 同事务执行 `SetBannedTx`，封禁时入队 `{"op":"kick","uid":N,"reason":"banned"}`。
+  - `handleKick` 同事务吊销目标玩家令牌与重连状态并入队 `{"op":"kick","uid":N,"reason":"admin_kick","revoked_token_hashes":[...]}`；`handleBan` 同事务执行 `SetBannedTx`，封禁时入队 `{"op":"kick","uid":N,"reason":"banned","revoked_token_hashes":[...]}`。队列只携带 SHA-256 摘要，不额外扩散原始 token。
 - **主服侧（`internal/gameserver/session.go`、`mailbox.go`、`server.go`）**：
   - `Session` 拆分本地关闭 `closeLocal` 与主动断连 `disconnect(reason)`：仅主动踢出/封禁通过隧道写 `tunnel.TypeClose` 通知网关，保留 `Close` 的纯本地语义（供 `gateway_close` / `superseded` 使用）。
-  - `AdminCommand` 增加 `Reason` 字段；`StartAdminSubscriber` 轮询间隔缩短至 `500ms`；`execAdminCmd("kick")` 调用 `sess.disconnect(reason)`。
+  - `AdminCommand` 增加 `Reason` 与 `RevokedTokenHashes` 字段；`StartAdminSubscriber` 轮询间隔缩短至 `500ms`；`execAdminCmd("kick")` 先登记短时 token 摘要墓碑，再调用 `sess.disconnect(reason)`。若队列先于迟到 OPEN 被消费，`openSession` 仍会按摘要拒绝旧 token；新登录签发的新 token 不受影响。
   - `CheckBanned` 改为同步返回 `bool` 并调用 `sess.disconnect("banned")`；`openSession` 在 `EnsurePlayer`、发送 `0/1` 引导包和启动保活之前同步调用 `CheckBanned`。
   - `startKeepalive` 每拍增加 `IsBanned` 兜底检查，防止队列通知丢失或直接改库封禁后会话长期存活。
 - **网关侧（`internal/gateway/store.go`、`sqlitestore.go`、`login.go`、`realtime.go`）**：
@@ -58,6 +58,7 @@ Status: done
   - `TestHandleKickAndBanRevokeTokensAndQueueReason`：覆盖踢人吊销 `gw_token`/`gw_handoff`（含孤儿 handoff）且不误伤对照玩家、队列带 `reason=admin_kick`；封禁置 `banned=1` + 吊销凭据 + 队列带 `reason=banned`；解封清 `banned=0` 且不入队；审计失败整笔回滚。
 - **主服层（`internal/gameserver/kick_ban_test.go`）**：
   - `TestAdminKickDisconnectsGatewaySession`：验证默认 `kick` 与 `reason=banned` 均经隧道发出对应 `tunnel.TypeClose`。
+  - `TestAdminKickRejectsLateOpenByRevokedToken`：验证踢人队列先被消费、OPEN 后到时，旧 token 仍收到 `TypeClose`，不会重新建立会话。
   - `TestOpenSessionRejectsBannedSynchronouslyWithoutBootPush`：验证封禁玩家接入首条隧道记录即为 `TypeClose("banned")`，绝不下发 `0/1` 引导包或后续保活。
   - `TestKeepaliveDisconnectsBannedPlayer`：验证直接改库封禁后，保活兜底在首拍即发送 `TypeClose("banned")` 并关闭会话。
 - **网关端到端（`internal/gateway/kick_ban_test.go`）**：

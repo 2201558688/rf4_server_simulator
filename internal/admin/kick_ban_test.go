@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -83,6 +84,10 @@ func TestHandleKickAndBanRevokeTokensAndQueueReason(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &cmd); err != nil || cmd["op"] != "kick" || cmd["reason"] != "admin_kick" {
 		t.Fatalf("kick 指令载荷不符: %s", raw)
 	}
+	wantHash := revokedTokenHashes([]string{"tok-target-main"})[0]
+	if hashes, ok := cmd["revoked_token_hashes"].([]any); !ok || !slices.Contains(hashes, any(wantHash)) {
+		t.Fatalf("kick 指令未携带被吊销 token 的哈希: %s", raw)
+	}
 
 	// 2. 封禁：置 banned=1，吊销凭据与重连状态，并入队 reason=banned。
 	seedSessions()
@@ -109,6 +114,9 @@ func TestHandleKickAndBanRevokeTokensAndQueueReason(t *testing.T) {
 	cmd = nil
 	if err := json.Unmarshal([]byte(raw), &cmd); err != nil || cmd["op"] != "kick" || cmd["reason"] != "banned" {
 		t.Fatalf("封禁指令载荷不符: %s", raw)
+	}
+	if hashes, ok := cmd["revoked_token_hashes"].([]any); !ok || !slices.Contains(hashes, any(wantHash)) {
+		t.Fatalf("封禁指令未携带被吊销 token 的哈希: %s", raw)
 	}
 
 	// 3. 解封：置 banned=0，不入队 kick。

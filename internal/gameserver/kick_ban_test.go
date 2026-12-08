@@ -1,6 +1,8 @@
 package gameserver
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"testing"
 	"time"
@@ -77,6 +79,64 @@ func TestAdminKickDisconnectsGatewaySession(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestAdminKickRejectsLateOpenByRevokedToken 验证 admin_queue 被先消费、
+// 网关 OPEN 稍后才到主服时，旧 token 仍会收到 TypeClose，不会重新建立会话。
+func TestAdminKickRejectsLateOpenByRevokedToken(t *testing.T) {
+	srv, _ := newDetachTestServer(t)
+	const uid int64 = 1000016
+	if err := srv.EnsurePlayer(t.Context(), uid); err != nil {
+		t.Fatal(err)
+	}
+	token := "late-open-revoked-token"
+	hash := revokedTokenHashesForTest(token)
+	srv.execAdminCmd(&AdminCommand{
+		Op: "kick", UID: uid, Reason: "admin_kick",
+		RevokedTokenHashes: []string{hash},
+	})
+
+	serverConn, clientConn := cleanupTestTunnel(t, srv.cfg.Tunnel.PSK)
+	type rec struct {
+		rt      tunnel.RecordType
+		sid     uint64
+		payload string
+	}
+	gotCh := make(chan rec, 4)
+	go func() {
+		for {
+			rt, sid, payload, err := clientConn.ReadRecord()
+			if err != nil {
+				return
+			}
+			gotCh <- rec{rt, sid, string(payload)}
+		}
+	}()
+
+	const sid uint64 = 21005
+	raw, err := json.Marshal(tunnel.OpenPayload{
+		Token: token, Userid: uid, ClientIP: "127.0.0.1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.openSession(serverConn, sid, raw)
+	if srv.byID(sid) != nil {
+		t.Fatal("迟到 OPEN 不应重新建立会话")
+	}
+	select {
+	case rec := <-gotCh:
+		if rec.rt != tunnel.TypeClose || rec.sid != sid || rec.payload != "admin_kick" {
+			t.Fatalf("迟到 OPEN 应收到 CLOSE(admin_kick)，实得 rt=%v sid=%d payload=%q", rec.rt, rec.sid, rec.payload)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("迟到 OPEN 未收到强制关闭")
+	}
+}
+
+func revokedTokenHashesForTest(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
 }
 
 // TestOpenSessionRejectsBannedSynchronouslyWithoutBootPush 验证封禁玩家接入主服时：
