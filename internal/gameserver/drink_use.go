@@ -163,8 +163,10 @@ func (s *Server) useAlcoholDrink(ctx *Ctx) ([]byte, bool) {
 			// 该消耗品推不动它负责的状态条：扣物只会白白损失一份物品。
 			// 主食类（食品、以及以饱食为主的可可）在饱食度已满时仍回官服结果码 55
 			// 显示「已吃饱」（satiety-full-reject 的既有语义）；其余
-			// （咖啡精力满/茶舒适满/药品满血）落回通用 4/8 handler，
+			// （咖啡精力与饱食都满/茶舒适满/药品满血）落回通用 4/8 handler，
 			// 物品原样保留、客户端不显示扣物。
+			// 咖啡虽回饱食度，但份量非主食口径，不参与「已吃饱」拒绝：
+			// 饱食已满而精力未满时照常扣物，饱食被钳在上限。
 			_ = tx.Rollback()
 			if cur.Secondary >= foodSatietyFullThreshold &&
 				(restoreKind == "food" || restoreKind == "cocoa") {
