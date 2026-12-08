@@ -1126,7 +1126,10 @@ func (s *Server) handleKick(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	aw := adminWrite{admin: adminOf(r)}
-	aw.push(mustJSON(map[string]any{"op": "kick", "uid": req.UID}))
+	aw.exec(func(ctx context.Context, tx *sql.Tx) error {
+		return s.db.RevokePlayerTokensTx(ctx, tx, req.UID)
+	})
+	aw.push(mustJSON(map[string]any{"op": "kick", "uid": req.UID, "reason": "admin_kick"}))
 	aw.audit("kick", strconv.FormatInt(req.UID, 10), "")
 	if !s.commitAdmin(r.Context(), w, aw) {
 		return
@@ -1171,16 +1174,14 @@ func (s *Server) handleBan(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
 		return
 	}
-	if err := s.db.SetBanned(r.Context(), req.UID, req.Banned); err != nil {
-		httpError(w, 500, err)
-		return
-	}
 	aw := adminWrite{admin: adminOf(r)}
-	aw.markBusinessApplied()
+	aw.exec(func(ctx context.Context, tx *sql.Tx) error {
+		return s.db.SetBannedTx(ctx, tx, req.UID, req.Banned)
+	})
 	action := "unban"
 	if req.Banned {
 		action = "ban"
-		aw.push(mustJSON(map[string]any{"op": "kick", "uid": req.UID}))
+		aw.push(mustJSON(map[string]any{"op": "kick", "uid": req.UID, "reason": "banned"}))
 	}
 	aw.audit(action, strconv.FormatInt(req.UID, 10), "")
 	if !s.commitAdmin(r.Context(), w, aw) {

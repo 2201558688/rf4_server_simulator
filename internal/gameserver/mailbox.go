@@ -847,6 +847,7 @@ func registerMailHandlers(d *Dispatch) {
 type AdminCommand struct {
 	Op           string              `json:"op"`
 	UID          int64               `json:"uid,omitempty"`
+	Reason       string              `json:"reason,omitempty"`  // kick：断开原因（默认 admin_kick，封禁时为 banned）
 	Admin        string              `json:"admin,omitempty"`   // delete_profile：受理该请求的管理员，用于完成态审计
 	Attempt      int                 `json:"attempt,omitempty"` // delete_profile：执行失败后的重试次数
 	ItemID       string              `json:"item_id,omitempty"`
@@ -868,14 +869,14 @@ type AdminCommand struct {
 	NotifyType   int64               `json:"notify_type,omitempty"` // achievement_push_test：2/9 的 306.f0 取值
 }
 
-// StartAdminSubscriber 轮询共享 SQLite 队列，每 2 秒处理一批管理指令。
+// StartAdminSubscriber 轮询共享 SQLite 队列，每 500ms 处理一批管理指令。
 func (s *Server) StartAdminSubscriber(db *store.DB, stop <-chan struct{}) {
 	if db == nil {
 		return
 	}
 	go func() {
 		ctx := context.Background()
-		ticker := time.NewTicker(2 * time.Second)
+		ticker := time.NewTicker(500 * time.Millisecond)
 		defer ticker.Stop()
 		for {
 			select {
@@ -905,9 +906,13 @@ func (s *Server) execAdminCmd(cmd *AdminCommand) {
 	defer cancel()
 	switch cmd.Op {
 	case "kick":
+		reason := strings.TrimSpace(cmd.Reason)
+		if reason == "" {
+			reason = "admin_kick"
+		}
 		for _, sess := range s.sessionsForUID(cmd.UID) {
-			sess.Close("admin_kick")
-			s.log.Info("管理指令：踢下线", "uid", cmd.UID)
+			sess.disconnect(reason)
+			s.log.Info("管理指令：踢下线", "uid", cmd.UID, "reason", reason)
 		}
 	case "reset_happy_hour":
 		sessions := s.sessionsForUID(cmd.UID)
@@ -1244,16 +1249,18 @@ func (s *Server) sessionsForUID(uid int64) []*Session {
 	return out
 }
 
-// CheckBanned 会话开启时校验封禁（踢掉封禁玩家）。
-func (s *Server) CheckBanned(sess *Session) {
+// CheckBanned 会话开启时同步校验封禁；已封禁时立即通知网关强制断开并返回 true。
+func (s *Server) CheckBanned(sess *Session) bool {
 	if s.DB == nil {
-		return
+		return false
 	}
 	banned, err := s.DB.IsBanned(s.dbCtx(), sess.Userid)
 	if err == nil && banned {
 		sess.log.Info("封禁玩家拒绝接入")
-		sess.Close("banned")
+		sess.disconnect("banned")
+		return true
 	}
+	return false
 }
 
 var _ = slog.Default

@@ -324,7 +324,11 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
 	}
 
 	sess.log.Info("会话开启", "reconnect", op.Reconnect, "client_ip", op.ClientIP)
-	go s.CheckBanned(sess)
+	// 同步校验封禁：必须在发 0/1 引导包和启保活之前拦截，否则客户端收到 0/1 后
+	// 会停留在「载入个人资料」且无法被主服本地 Close 踢出。
+	if s.CheckBanned(sess) {
+		return
+	}
 
 	// 仅新连接发送 boot 0/1；重连沿用既有流程。
 	// 世界时钟保活必须对新连接和重连都启动：否则重连会话在约 10 秒
