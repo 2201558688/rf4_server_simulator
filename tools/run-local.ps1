@@ -6,7 +6,7 @@
     # 端口偏移：每个监听端口加上这个值，0 = 用 config.example.yaml 的默认端口。
     # 想和已运行的服务并存时用（例如 2000 → 443 变 2443），避免抢端口。
     [int]$PortOffset = 0,
-    # 跳过构建，直接复用本仓库 bin\ 与 OFCL\bin\ 的现有产物。
+    # 跳过编译：不跑 OFCL 打包、不调 go，直接复用两份检出的 bin\（非复现有产物则报错）。
     [switch]$NoBuild,
     # 组装完成后直接启动控制中心。
     [switch]$Run
@@ -30,6 +30,7 @@ $ErrorActionPreference = 'Stop'
 
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
+. (Join-Path $PSScriptRoot 'guard-dirs.ps1')
 
 function Write-Step([string]$text) { Write-Host ''; Write-Host "== $text ==" -ForegroundColor Cyan }
 function Write-OK([string]$text) { Write-Host "   $text" -ForegroundColor Green }
@@ -48,6 +49,15 @@ if (-not (Test-Path -LiteralPath (Join-Path $OFCLRepo 'go.mod'))) {
 if (-not $OutDir) { $OutDir = Join-Path $root 'dist\ofcl-local' }
 $OutDir = [IO.Path]::GetFullPath($OutDir)
 
+# 下面会用 -Clean 递归删除 $OutDir，误填路径就会删掉仓库或 OFCL 检出。
+try {
+    $OutDir = Assert-SafeOutputDir -Path $OutDir -Label '输出目录' -WillDelete `
+        -ProtectedRoots @($root, $OFCLRepo, (Split-Path $root -Parent)) `
+        -AllowedRoots @((Join-Path $root 'dist'))
+} catch {
+    Fail ("$($_.Exception.Message)`n  清理只允许发生在 <仓库>\dist 之下；要装到别处请直接调用 package-server.ps1 且不要加 -Clean。")
+}
+
 # Go 缓存可能不可写（有的机器把 GOCACHE 指到受限路径），go build 会在写
 # stat cache 时报 Access is denied，错误却指向源码文件，看起来像源码权限问题。
 # 构建前先探一次，不可写就换到 dist\.gocache（dist/ 已被 .gitignore 排除）。
@@ -63,37 +73,47 @@ function Test-DirWritable([string]$dir) {
 }
 
 Write-Step '环境'
-if (-not (Get-Command go -ErrorAction SilentlyContinue)) { Fail '找不到 go 命令' }
-Write-OK "go        $((& go version))"
 Write-OK "rf4ss     $root"
 Write-OK "OFCL      $OFCLRepo"
 Write-OK "输出目录  $OutDir"
+if (-not $NoBuild) {
+    if (-not (Get-Command go -ErrorAction SilentlyContinue)) { Fail '找不到 go 命令（或加 -NoBuild 复用两份检出的 bin\）' }
+    Write-OK "go        $((& go version))"
 
-$currentCache = (& go env GOCACHE) 2>$null
-if (-not (Test-DirWritable $currentCache)) {
-    $fallback = Join-Path $root 'dist\.gocache'
-    if (-not (Test-DirWritable $fallback)) { Fail "GOCACHE 不可写，且无法创建 $fallback" }
-    $env:GOCACHE = $fallback
-    Write-Warn "原 GOCACHE 不可写（$currentCache），已改用 $fallback"
+    $currentCache = (& go env GOCACHE) 2>$null
+    if (-not (Test-DirWritable $currentCache)) {
+        $fallback = Join-Path $root 'dist\.gocache'
+        if (-not (Test-DirWritable $fallback)) { Fail "GOCACHE 不可写，且无法创建 $fallback" }
+        $env:GOCACHE = $fallback
+        Write-Warn "原 GOCACHE 不可写（$currentCache），已改用 $fallback"
+    }
 }
 
+$ofclZip = Join-Path $OFCLRepo 'dist\OFCL-Launcher-Latest.zip'
+
 # ---- 1. OFCL 客户端包 ----
-Write-Step '构建 OFCL 客户端工具包'
+Write-Step '准备 OFCL 客户端包'
 if ($NoBuild) {
-    Write-Warn '按 -NoBuild 跳过构建，复用 OFCL\bin\'
+    # -NoBuild 承诺「不编译任何东西」：不要求 go、不重跑 OFCL 打包、不重新编译服务端。
+    # 没有 zip 时直接报错，不去猜 bin\ 和旧 zip 哪个是对的（旧 zip 会把旧客户端装进来）。
+    Write-Warn '按 -NoBuild 跳过构建，复用现有 OFCL 包'
+    if (-not (Test-Path -LiteralPath $ofclZip)) {
+        Fail "缺少 OFCL 包：$ofclZip（-NoBuild 不会重新生成；去掉 -NoBuild 或先跑 OFCL 的 tools\package-launcher.ps1 -Zip）"
+    }
 } else {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $OFCLRepo 'tools\package-launcher.ps1') -Zip
     if ($LASTEXITCODE -ne 0) { Fail 'OFCL 打包失败' }
+    if (-not (Test-Path -LiteralPath $ofclZip)) { Fail "OFCL 打包后仍缺少 $ofclZip" }
 }
 foreach ($name in @('launcher.exe', 'join.exe', 'join-config-key.exe')) {
     if (-not (Test-Path -LiteralPath (Join-Path $OFCLRepo "bin\$name"))) { Fail "缺少 $OFCLRepo\bin\$name" }
 }
-$ofclZip = Join-Path $OFCLRepo 'dist\OFCL-Launcher-Latest.zip'
-if (-not (Test-Path -LiteralPath $ofclZip)) { Fail "缺少 OFCL 包：$ofclZip（去掉 -NoBuild 重新生成）" }
 
 # ---- 2. 服务端 + OFCL 装进同一个目录 ----
 Write-Step '装配完整包（package-server.ps1 -OFCLZip）'
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\package-server.ps1') -OutDir $OutDir -Clean -OFCLZip $ofclZip
+$packageArgs = @('-OutDir', $OutDir, '-Clean', '-OFCLZip', $ofclZip)
+if ($NoBuild) { $packageArgs += '-NoBuild' }
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\package-server.ps1') @packageArgs
 if ($LASTEXITCODE -ne 0) { Fail '装配失败' }
 
 foreach ($rel in @('seed.exe', 'gameserver.exe', 'gateway.exe', 'admin.exe',

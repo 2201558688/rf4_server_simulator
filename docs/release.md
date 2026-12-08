@@ -40,4 +40,6 @@ rf4_server_simulator-<version>-windows-amd64/
 
 ## 源码构建
 
-`build.ps1`、`tools/build.ps1` 和 `make build` 只构建 rf4ss 服务端程序。完整客户端嵌入由 Release/Preview 工作流完成；本地需要完整包时，应使用相应工作流产物，不要把 OFCL 源码复制回本仓库。
+`build.ps1`、`tools/build.ps1` 和 `make build` 只构建 rf4ss 服务端程序。完整客户端嵌入由 Release/Preview 工作流完成；本地需要完整包时，应使用相应工作流产物，或按 [部署指南](deploy.md) 的「从两份源码组装可运行目录」用 `tools/run-local.ps1` 在同一台机器上把 OFCL 检出与服务端组装成可运行目录（该脚本走的是与发布工作流相同的 `package-server.ps1 -OFCLZip` → `stage_ofcl_package.py` 路径）。不要直接把 OFCL 的二进制或源码复制进本仓库。
+
+`tools/package-server.ps1 -NoBuild` 不打任何东西，只把本仓库 `bin\` 里现有的服务端程序复制进产物，供没有 Go 工具链的机器装配用；此时 `build-manifest.json` 的 `build_mode` 为 `reuse-bin`，`reused_bin` 记录来源目录，`version`/`git_commit` 也不再代表这些二进制的真实构建身份。

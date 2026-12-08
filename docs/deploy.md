@@ -62,10 +62,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\run-local.ps1
 常用参数：
 
 - `-OFCLRepo <目录>`：OFCL 检出不在同级目录时指定。
-- `-OutDir <目录>`：换输出目录。
+- `-OutDir <目录>`：换输出目录，必须位于本仓库 `dist\` 之下（脚本会先清空它，见下方说明）。
 - `-PortOffset 2000`：整套监听端口平移 2000（443→2443、9500→11500 …），用来和已运行实例并存；此时控制中心要用 `bin\launcher.exe -panel-addr 127.0.0.1:11500` 启动。
-- `-NoBuild`：跳过编译，复用两份检出的 `bin\`。
+- `-NoBuild`：完全不编译。复用本仓库 `bin\` 的服务端程序和已有的 `dist\OFCL-Launcher-Latest.zip`，因此不要求 Go 工具链，也不会重新打包 OFCL；缺任一项会直接报错，而不是退回旧产物。
 - `-Run`：装完直接拉起控制中心。
+
+需要 Python 3（`tools/stage_ofcl_package.py`）生成并配对 `certs\join-config.key` 与 `bin\join.json`；不需要 OpenSSL，本机没有 `openssl` 时会用内置实现生成 Ed25519 密钥。装配出的 `build-manifest.json` 里 `build_mode` 为 `reuse-bin` 时，说明服务端程序来自 `bin\`（`reused_bin` 记录来源目录），不是本次源码编译的产物。
+
+`-OutDir` 只允许落在本仓库 `dist\` 之下：脚本装配前会递归清空输出目录，限制范围是为了避免路径误填删掉仓库、OFCL 检出或用户数据。确实要输出到别处时，直接调用 `tools\package-server.ps1` 并不要加 `-Clean`。
 
 `join.json` 的 `config_url` 跟随 `gateway.login_addr` 的端口，`config_key` 取自 `certs/join-config.key`；两者必须配对，否则 join 会报「签名密钥标识与信任公钥不匹配」。改过端口或密钥后重新跑一次脚本即可。
 
