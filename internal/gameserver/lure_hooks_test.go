@@ -1,6 +1,7 @@
 package gameserver
 
 import (
+	"database/sql"
 	"math"
 	"testing"
 
@@ -1123,8 +1124,9 @@ func TestLureStateClearedOnItemDelete(t *testing.T) {
 	}
 }
 
-// 新建拟饵落库时 materializeInto 就补 lure_state 行；重复物化不得覆盖已维护的下标。
-func TestLureStateRowCreatedOnNewItem(t *testing.T) {
+// 拟饵物化是纯投影，不应提前写 lure_state；首次装/拆钩才惰性建行，
+// 重复物化也不得覆盖已维护的下标。
+func TestLureStateCreatedLazilyAndNotOverwritten(t *testing.T) {
 	t.Parallel()
 	s, db := newRigTestServer(t)
 	const uid = int64(1000001)
@@ -1132,25 +1134,72 @@ func TestLureStateRowCreatedOnNewItem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var count int
+	if err := db.SQL.QueryRowContext(t.Context(),
+		`SELECT COUNT(*) FROM lure_state WHERE guid=?`, lure.GUID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("物化新建拟饵不应提前写 lure_state，实得 %d 行", count)
+	}
+	// 首次维护活动钩时才建行；后续物化不能覆盖它。
+	setLureTestActiveOrdinal(t, s, lure.GUID, 2)
 	var gotUID int64
 	var ordinal int
 	if err := db.SQL.QueryRowContext(t.Context(),
 		`SELECT uid,active_ordinal FROM lure_state WHERE guid=?`, lure.GUID).Scan(&gotUID, &ordinal); err != nil {
-		t.Fatalf("新建拟饵应已有 lure_state 行: %v", err)
+		t.Fatalf("首次维护活动钩应创建 lure_state 行: %v", err)
 	}
-	if gotUID != uid || ordinal != 0 {
-		t.Fatalf("新建拟饵 lure_state 应 uid=%d ordinal=0，实得 uid=%d ordinal=%d", uid, gotUID, ordinal)
+	if gotUID != uid || ordinal != 2 {
+		t.Fatalf("lure_state 应 uid=%d ordinal=2，实得 uid=%d ordinal=%d", uid, gotUID, ordinal)
 	}
-	// 已装/拆钩维护过的下标不能被后续物化的 ON CONFLICT DO NOTHING 冲掉。
-	setLureTestActiveOrdinal(t, s, lure.GUID, 2)
 	def, derr := s.DB.GetItemDef(t.Context(), lure.NumericID)
 	if derr != nil || def == nil {
 		t.Fatalf("读拟饵定义: %v", derr)
 	}
 	obj := proto.Obj(lure.WireClass, uint32(lure.TypeID))
-	s.materializeInto(t.Context(), lure.WireClass, def, obj, lure.GUID, lure.UID, lure.Workmanship, lure.Durability)
+	s.materializeInto(t.Context(), lure.WireClass, def, obj, lure.GUID, lure.Workmanship, lure.Durability)
 	if got := lureTestActiveOrdinal(t, s, lure.GUID); got != 2 {
 		t.Fatalf("重复物化不应覆盖已有活动钩下标，实得 %d", got)
+	}
+}
+
+// 对不存在的拟饵 GUID 做物化不得产生孤儿从表行。
+func TestMaterializeDoesNotCreateOrphanLureState(t *testing.T) {
+	t.Parallel()
+	s, db := newRigTestServer(t)
+	lure, err := s.CreateItem(t.Context(), 1000001, "crankbaits_1702", "backpack", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def, err := s.DB.GetItemDef(t.Context(), lure.NumericID)
+	if err != nil || def == nil {
+		t.Fatalf("GetItemDef: def=%v err=%v", def, err)
+	}
+	const orphanGUID = "review-714-orphan-lure"
+	obj := proto.Obj(lure.WireClass, uint32(lure.TypeID))
+	s.materializeInto(t.Context(), lure.WireClass, def, obj, orphanGUID, 1, 1)
+	var count int
+	if err := db.SQL.QueryRowContext(t.Context(),
+		`SELECT COUNT(*) FROM lure_state WHERE guid=?`, orphanGUID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("纯物化路径不应创建 lure_state 孤儿行，实得 %d", count)
+	}
+}
+
+// 真实数据库错误不能被当成“缺行回退 0”，否则写事务会覆盖已选活动钩。
+func TestReadLureActiveOrdinalReportsDBError(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readLureActiveOrdinalFrom(t.Context(), db, "closed-db", 1); err == nil {
+		t.Fatal("关闭后的数据库应返回真实错误，而不是回退 0")
 	}
 }
 

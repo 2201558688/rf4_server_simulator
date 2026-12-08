@@ -102,7 +102,10 @@ func (s *Server) repairLureHookSlots(ctx context.Context) (int, error) {
 		// 活动钩下标按剥离映射随迁（PR#339 评审 P2）：垫底钩被剥掉时，
 		// 仍存在的活动钩不得被机械切回第一颗。下标存 lure_state 从表，
 		// 不写进拟饵 wire f1。
-		active := s.lureActiveOrdinal(ctx, row, len(items))
+		active, err := s.lureActiveOrdinal(ctx, row, len(items))
+		if err != nil {
+			return fixed, fmt.Errorf("读取拟饵活动钩下标: %w", err)
+		}
 		active = lureActiveOrdinalAfterStrip(active, keptOld)
 		if err := s.setLureActiveOrdinal(ctx, row, active); err != nil {
 			return fixed, fmt.Errorf("写入拟饵活动钩下标: %w", err)
@@ -334,7 +337,7 @@ func (s *Server) RepairItemPhysics(ctx context.Context) error {
 		// 与 ItemToTree 的字段修复保持一致：状态零值和缺失子件必须写回数据库。
 		if def, derr := s.DB.GetItemDef(ctx, it.NumericID); derr == nil && def != nil {
 			stateFlagsZeroFill(it.WireClass, obj, def)
-			s.materializeInto(ctx, it.WireClass, def, obj, it.GUID, it.UID, it.Workmanship, it.Durability)
+			s.materializeInto(ctx, it.WireClass, def, obj, it.GUID, it.Workmanship, it.Durability)
 		}
 		// 竿实例的厂件和 f5 也必须持久化，不能只在渲染时重建。
 		if it.WireClass == "cnolibojkao" {

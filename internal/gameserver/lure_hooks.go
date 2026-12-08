@@ -192,29 +192,37 @@ type lureOrdinalExecutor interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
-// readLureActiveOrdinalFrom 读从表中的活动钩下标；缺失或越界回退 0。
-func readLureActiveOrdinalFrom(ctx context.Context, q lureOrdinalQuerier, guid string, n int) int {
+// readLureActiveOrdinalFrom 读从表中的活动钩下标；缺行或越界回退 0。
+// 真实数据库错误必须交给调用方处理，不能在写事务里把错误静默改成 0。
+func readLureActiveOrdinalFrom(ctx context.Context, q lureOrdinalQuerier, guid string, n int) (int, error) {
 	if n <= 0 || q == nil || guid == "" {
-		return 0
+		return 0, nil
 	}
 	var active int
-	if err := q.QueryRowContext(ctx, `SELECT active_ordinal FROM lure_state WHERE guid=?`, guid).Scan(&active); err == nil && active >= 0 && active < n {
-		return active
+	err := q.QueryRowContext(ctx, `SELECT active_ordinal FROM lure_state WHERE guid=?`, guid).Scan(&active)
+	if err == sql.ErrNoRows {
+		return 0, nil
 	}
-	return 0
+	if err != nil {
+		return 0, err
+	}
+	if active >= 0 && active < n {
+		return active, nil
+	}
+	return 0, nil
 }
 
 // lureActiveOrdinal 返回拟饵当前选中的钩序号。
-func (s *Server) lureActiveOrdinal(ctx context.Context, row *store.Item, n int) int {
+func (s *Server) lureActiveOrdinal(ctx context.Context, row *store.Item, n int) (int, error) {
 	if row == nil || s.DB == nil {
-		return 0
+		return 0, nil
 	}
 	return readLureActiveOrdinalFrom(ctx, s.DB.SQL, row.GUID, n)
 }
 
-func (s *Server) lureActiveOrdinalTx(ctx context.Context, tx *sql.Tx, row *store.Item, n int) int {
+func (s *Server) lureActiveOrdinalTx(ctx context.Context, tx *sql.Tx, row *store.Item, n int) (int, error) {
 	if row == nil || tx == nil {
-		return 0
+		return 0, nil
 	}
 	return readLureActiveOrdinalFrom(ctx, tx, row.GUID, n)
 }
@@ -520,7 +528,10 @@ func (s *Server) lureHookMountCommit(ctx context.Context, plan *lureHookMountPla
 	// bait_hook 关联必须跟随最新活动钩，而不是本次装上的槽。装到非活动槽
 	// 时保持原关联；替换活动槽时才改为新钩。关联行由竿侧流程创建，这里只
 	// 更新已有行，不建行。
-	active := s.lureActiveOrdinalTx(ctx, tx, lureRow, len(items))
+	active, err := s.lureActiveOrdinalTx(ctx, tx, lureRow, len(items))
+	if err != nil {
+		return rejectErr("读取活动钩下标", err)
+	}
 	if err := setLureActiveOrdinalTx(ctx, tx, lureRow, active); err != nil {
 		return rejectErr("活动钩下标写回", err)
 	}
@@ -715,7 +726,10 @@ func (s *Server) lureHookRemoveCommit(ctx context.Context, plan *lureHookRemoveP
 		return abortErr("保存钩位置", err)
 	}
 	// Storage stays compact; ItemToTree restores empty positions on the wire.
-	activeBefore := s.lureActiveOrdinalTx(ctx, tx, lureRow, len(items))
+	activeBefore, err := s.lureActiveOrdinalTx(ctx, tx, lureRow, len(items))
+	if err != nil {
+		return abortErr("读取活动钩下标", err)
+	}
 	keptOld := make([]int, 0, len(items)-1)
 	for i := range items {
 		if i != ordinal {

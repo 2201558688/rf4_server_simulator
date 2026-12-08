@@ -422,7 +422,7 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value, 
 		stateFlagsZeroFill(class, obj, def)
 		// 先补齐嵌套子配置，再按定义+条件统一投影物理字段。这里不是“零值兜底”：
 		// 强度、曳力、成色、容器枚举都由权威数据推导，保证发给客户端的树一致。
-		s.materializeInto(ctx, class, def, obj, it.GUID, it.UID, it.Workmanship, it.Durability)
+		s.materializeInto(ctx, class, def, obj, it.GUID, it.Workmanship, it.Durability)
 		s.canonicalizeItemPhysicalFields(ctx, it, obj.Fields)
 		if err := s.initializeTradingItem(ctx, def, obj); err != nil {
 			return nil, err
@@ -451,7 +451,7 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value, 
 
 // materializeInto 物化嵌套子配置：渔轮 f2..f14、前导 f1..f3、拟饵 f0 出厂钩。
 // 只填充空槽，已有子对象的槽保持不变。
-func (s *Server) materializeInto(ctx context.Context, class string, def *store.ItemDef, obj *proto.Value, guid string, uid int64, workmanship, durability float64) {
+func (s *Server) materializeInto(ctx context.Context, class string, def *store.ItemDef, obj *proto.Value, guid string, workmanship, durability float64) {
 	attrs := defAttrs(def)
 	if class == "dgjinoebdop" {
 		// 部分旧轮型只有顶层定义，没有嵌套六件；用同系列完整轮型做只读零件模板，
@@ -511,15 +511,6 @@ func (s *Server) materializeInto(ctx context.Context, class string, def *store.I
 		// 已迁到 lure_state，这里按物理语义写入标定值，保证新建拟饵落库的
 		// f1 与客户端消费口径一致（00104 迁移同样修正存量行）。
 		setWireFloat(obj.Fields, class, fieldIdxByCS(class, "nkogmkobfng"), lureRetrieveSinkF1)
-		// 保证每颗拟饵在 lure_state 里都有一行确定状态：新建（CreateItem /
-		// prepareNewItem 在 InsertItem 之前调本函数）就补行，存量缺行也补齐。
-		// ON CONFLICT DO NOTHING 不覆盖已装/拆钩维护的活动钩下标。这里是
-		// 物化投影路径，写库失败不阻断下发——读端缺行本就回退 0。
-		if s.DB != nil {
-			_, _ = s.DB.SQL.ExecContext(ctx,
-				`INSERT INTO lure_state(guid,uid,active_ordinal) VALUES(?,?,0)
-				 ON CONFLICT(guid) DO NOTHING`, guid, uid)
-		}
 	}
 }
 
@@ -1381,7 +1372,7 @@ func (s *Server) reclassifyStoredItem(ctx context.Context, it *store.Item, def *
 	}
 	workmanship := it.Workmanship
 	durability := it.Durability
-	s.materializeInto(ctx, cls.Class, def, obj, it.GUID, it.UID, workmanship, durability)
+	s.materializeInto(ctx, cls.Class, def, obj, it.GUID, workmanship, durability)
 	if idx := fieldIdxByCS(cls.Class, csCreated); idx >= 0 && u64Of(obj.Fields[idx].Num) == 0 {
 		obj.Fields[idx].Num = ptrU64(uint64(netTicksNow()))
 	}
@@ -1469,7 +1460,7 @@ func (s *Server) CreateItem(ctx context.Context, uid int64, itemID, container st
 		writeItemQty(cls.Class, obj, 1)
 	}
 	// 嵌套子配置物化（渔轮/前导/拟饵）
-	s.materializeInto(ctx, cls.Class, def, obj, guid, uid, 1.0, 1.0)
+	s.materializeInto(ctx, cls.Class, def, obj, guid, 1.0, 1.0)
 	// 时间：f7 Ticks / f8 FILETIME
 	if idx := fieldIdxByCS(cls.Class, csCreated); idx >= 0 {
 		obj.Fields[idx].Num = ptrU64(uint64(netTicksNow()))

@@ -8,7 +8,7 @@ Status: done
 
 ## Solution
 
-活动钩下标改存独立从表 `lure_state`（以 item.guid 为主键），拟饵 f1 归还物理语义。启动迁移 00104 一次性把旧 f1 下标回填到从表，再把 DB 里的 f1 归位到真机标定值 1.0f。新拟饵创建时 `materializeInto` 按物理语义写 f1，并用 `INSERT ... ON CONFLICT(guid) DO NOTHING` 补一条 `active_ordinal=0` 的从表行，使每颗拟饵从创建起就有确定状态（读端缺行仍回退 0 作兜底）。`ItemToTree` 恢复纯投影，不再对 wire f1 做下发覆盖。玩家看到的行为是：硬饵收线重新下沉，多钩拟饵换钩、拆钩、补饵和活动钩关联保持原样。
+活动钩下标改存独立从表 `lure_state`（以 item.guid 为主键），拟饵 f1 归还物理语义。启动迁移 00104 一次性把旧 f1 下标回填到从表，再把 DB 里的 f1 归位到真机标定值 1.0f。`materializeInto` 只做内存物化：新拟饵按物理语义写 f1，但不提前写从表；缺行按活动钩 0 读取，首次装钩或拆钩时在同一事务里惰性建行。`ItemToTree` 保持纯投影，不写数据库，也不覆盖 wire f1。玩家看到的行为是：硬饵收线重新下沉，多钩拟饵换钩、拆钩、补饵和活动钩关联保持原样。
 
 ## User Stories
 
@@ -25,7 +25,7 @@ Status: done
 - 迁移：00104 用一条 `INSERT OR IGNORE ... SELECT` 从旧 `fields_json[1].v` 回填下标，越界或被误写成浮点位模式（如 1.0f=1065353216、579.5f=1142496256）的值一律归 0；再用 `json_set(fields_json,'$[1].v',1065353216)` 把 f1 归位为 1.0f。靠 `schema_migrations` 登记保证幂等。
 - 顺序：`repairLureHookSlots` 剥离垫底钩后，按剥离映射把从表下标随迁写回，确保活动钩不因数组缩短被切回第一颗。
 - 兼容：SQL 迁移在建表的同时回填，旧库升级与新库创建走同一条路径。`ItemToTree` 不再做任何 wire 覆盖。
-- 写入口径：f1 的 wire op 为 U32，新建拟饵走 `setWireFloat(obj.Fields, class, idx, lureRetrieveSinkF1)`，不用裸位模式。`materializeInto` 新增 `uid` 参数（5 个调用点都有 uid 可用），因为 `CreateItem`/`prepareNewItem` 在 `InsertItem` 之前调用它，无法从 item 行反查 uid；补行用 `ON CONFLICT(guid) DO NOTHING`，不覆盖装/拆钩维护的下标，写库失败只忽略、不阻断物化投影。
+- 写入口径：f1 的 wire op 为 U32，新建拟饵走 `setWireFloat(obj.Fields, class, idx, lureRetrieveSinkF1)`，不用裸位模式。`materializeInto` 不写数据库；`lure_state` 缺行按 0 读取，首次装钩或拆钩时在同一事务里写入。真实读取错误必须向上返回，不得把数据库故障当成活动钩 0 写回。
 - 回滚：旧程序读不到从表，会把 f1 的 1.0f 位模式当下标并回退到 0；回滚前需把 `lure_state` 的下标回填到 `fields_json[1]`。
 - 为何不用通用 KV：`kv` 只有 `k/v` 两列，没有按 item 生命周期清理的 trigger，单物品删除/换主会留孤儿键，只能等删玩家时按 `%:uid:%` 清理；从表随 item 行事务写入、trigger 清理，语义也更明确。
 - 为何不往 `item` 表加列：`item` 存所有物品，加拟饵专属列会让非拟饵行带上无意义的 0；项目既有惯例是 `rod_setting` / `fishing_state_by_rod` / `item_damage_log` 这类按 item guid 的从表。
@@ -33,7 +33,7 @@ Status: done
 ## Testing Decisions
 
 - 存储层：`internal/store/lure_active_ordinal_migration_test.go` 中 `TestLureActiveOrdinalMigration` 用 `openCatchHistoryDBAtVersion(t,103)` 构造 00103 旧库，插入 `f1=2` 的旧拟饵，重放迁移后验证从表回填为 2、f1 变为 `0x3F800000`、item 删除 trigger 清行；`TestLureActiveOrdinalMigrationRejectsBitPatternAsOrdinal` 验证被污染的位模式 f1 不被当成下标。
-- 行为层：`TestCreateItemStoresRetrieveSinkF1` 验证新建拟饵落库的 f1 是物理值；`TestItemToTreeUsesStoredRetrieveSinkF1` 验证下发 f1 等于 DB 物理值且不写回；`TestLureStateClearedOnItemDelete` 验证从表随 item 删除清理；`TestLureStateRowCreatedOnNewItem` 验证新建即补从表行（uid/ordinal 正确）且重复物化不覆盖已维护下标。
+- 行为层：`TestCreateItemStoresRetrieveSinkF1` 验证新建拟饵落库的 f1 是物理值；`TestItemToTreeUsesStoredRetrieveSinkF1` 验证下发 f1 等于 DB 物理值且不写回；`TestLureStateClearedOnItemDelete` 验证从表随 item 删除清理；`TestLureStateCreatedLazilyAndNotOverwritten` 验证物化不写从表、首次维护才建行且重复物化不覆盖；`TestMaterializeDoesNotCreateOrphanLureState` 验证预览/失败路径不会产生孤儿行。
 - 回归：`TestLureHookSelectionTracksSwapAndRemove`、`TestLureHookRemoveRecalculatesActiveOrdinal`、`TestRepairLureHookSlotsAdjustsActiveOrdinal` 验证换钩/拆钩/钩槽迁移后的活动钩仍由从表驱动。
 - 期望值来自客户端反编译消费链、真机 A/B 标定值与已知字面量；不是“用同一段代码再算一遍”。
 - 回滚后变红：删除从表读写后活动钩随迁测试失败；恢复 `ItemToTree` 覆盖后纯投影测试失败。
