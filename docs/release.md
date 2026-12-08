@@ -65,4 +65,8 @@ server-<version>/
 └── server_data/
 ```
 
-完整玩家包必须由 Release/Preview 工作流生成，不能把 OFCL 源码复制回本仓库。本地只拿到服务端包时，玩家不会得到 `launcher.exe`、`join.exe`、`join.json`、`快速开始.txt` 或 `加入服务器.cmd`。
+正式发布包和 Preview 必须由对应工作流生成，不能把 OFCL 源码复制回本仓库。本地只拿到上述服务端包时，玩家不会得到 `launcher.exe`、`join.exe`、`join.json`、`快速开始.txt` 或 `加入服务器.cmd`。
+
+本地需要完整包时，也可以按 [部署指南](deploy.md) 的「从两份源码组装可运行目录」使用 `tools/run-local.ps1`，把同级的 OFCL 检出与服务端组装成可运行目录。该脚本走的是与发布工作流相同的 `package-server.ps1 -OFCLZip` → `stage_ofcl_package.py` 路径。
+
+`tools/package-server.ps1 -NoBuild` 不编译任何东西，只把本仓库 `bin\` 里现有的服务端程序复制进产物，供没有 Go 工具链的机器装配用；此时 `build-manifest.json` 的 `build_mode` 为 `reuse-bin`，`reused_bin` 记录来源目录，`version`/`git_commit` 也不再代表这些二进制的真实构建身份。
