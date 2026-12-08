@@ -27,12 +27,14 @@ const units = { silver: t('admin.shop.t979'), gold: t('admin.shop.t980'), stock:
 const fieldName = { silver: t('admin.shop.t982'), gold: t('admin.shop.gold'), stock: t('admin.shop.stock') };
 const LIMIT = 2000; // ListAdminStoreItems 先按 q 过滤，再截取 limit；没有 offset。
 // 水域 key → 中文名，来自 /api/fish/areas（静态库 loc_alias）；未登记的 key 回退原始 key。
+// 模块只求值一次，但每次取店铺列表都会整表重建，跨次进出页面不会读到上一轮的旧数据。
 let waterNames = new Map();
-const waterName = (key) => tr(waterNames.get(key) || key);
-// 表格「水域」列定宽 24% 且禁横向滚动，带上 key 会折行，所以只有下拉保留 key。
-const waterOption = (key) => (waterNames.has(key) ? t('admin.common.named_id', { name: tr(waterNames.get(key)), id: key }) : key);
+const waterName = (key) => (waterNames.has(key) ? tr(waterNames.get(key)) : key);
+// 表格「水域」列定宽 24%，常规宽度下带上 key 会折行，所以只有下拉保留 key。
+const waterOption = (key) => (waterNames.has(key) ? t('admin.common.named_id', { name: waterName(key), id: key }) : key);
 const storeLabel = (s) => waterName(s.map_key || s.store_id);
-// storeKind 的正则是 ^ 锚定的，认不出 level_NNN_ 开头的店时回退成原始 id；末尾还要再拼一次 store_id，所以那一段直接省掉。
+// storeKind 的正则都是 ^ 锚定、以 fishing_/admin/atm 这类裸前缀开头，level_NNN_* 的店 id 匹配不上会回退成原始 id；
+// 这时前缀与末尾的 store_id 相同，只保留末尾那一段。
 const storeText = (s) => (storeKind(s.store_id) === s.store_id ? `${storeLabel(s)} · ${s.store_id}` : `${storeKind(s.store_id)} · ${storeLabel(s)} · ${s.store_id}`);
 const label = (x) => t('admin.common.named_id', { name: x.name || x.item_id, id: x.item_id });
 
@@ -207,7 +209,7 @@ export default function shop(params, scope) {
     syncSave();
   }
   function drawAside() {
-    aside.replaceChildren(ib(t('admin.shop.edit_2'), cur ? `${storeKind(cur.store_id)} · ${storeLabel(cur)}` : t('admin.shop.select_3'), kv([[t('admin.shop.t1045'), cur?.store_id || '—'], [t('admin.shop.t1046'), cur?.item_count ?? '—'], [t('admin.shop.t1047'), cur?.override_count ?? '—']]),
+    aside.replaceChildren(ib(t('admin.shop.edit_2'), cur ? storeText(cur) : t('admin.shop.select_3'), kv([[t('admin.shop.t1045'), cur?.store_id || '—'], [t('admin.shop.t1046'), cur?.item_count ?? '—'], [t('admin.shop.t1047'), cur?.override_count ?? '—']]),
       hint(t('admin.m3.t035')),
       hint(t('admin.shop.stock_5'))));
   }

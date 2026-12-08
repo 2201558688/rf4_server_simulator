@@ -179,17 +179,26 @@ test('active shop: water dropdown shows 中文名（key）, table column keeps t
   await page.route(url => url.pathname === '/api/stores', route => route.fulfill({ json: [
     { store_id: 'A', map_key: 'level_006_ladoga', item_count: 1, override_count: 0 },
     { store_id: 'B', map_key: 'level_ban', item_count: 2, override_count: 0 },
+    { store_id: 'level_004_atm', map_key: 'level_004_atm', item_count: 0, override_count: 0 },
   ] }));
   await page.route(url => url.pathname === '/api/fish/areas', route => route.fulfill({ json: [
     { loc: '拉多加湖', level: 'level_006_ladoga' },
+    { loc: '旧奥斯特罗格湖', level: 'level_004_atm' },
   ] }));
   await page.goto(origin + '#shop');
   await field('甲店饵覆盖银价').waitFor();
   const water = page.getByLabel('按水域定位店铺');
-  assert.deepEqual(await water.locator('option').allTextContents(), ['全部水域', '拉多加湖（level_006_ladoga）', 'level_ban']);
-  assert.deepEqual(await page.locator('.shops tbody tr td:nth-child(2)').allTextContents(), ['拉多加湖', 'level_ban']);
-  // storeKind 认不出这些 id 时回退成原始 id，那一段不能和末尾的 store_id 重复。
-  assert.deepEqual(await page.locator('#storeSel option').allTextContents(), ['请选择店铺', '拉多加湖 · A', 'level_ban · B']);
+  assert.equal(await water.locator('option').count(), 4);
+  assert.deepEqual(await water.locator('option').evaluateAll(os => os.slice(1).map(o => o.textContent)),
+    ['旧奥斯特罗格湖（level_004_atm）', '拉多加湖（level_006_ladoga）', 'level_ban']);
+  assert.deepEqual(await page.locator('.shops tbody tr td:nth-child(2)').allTextContents(), ['拉多加湖', 'level_ban', '旧奥斯特罗格湖']);
+  // 下拉和右侧信息块共用 storeText；storeKind 认不出 level_NNN_* / level_ban 时回退成原始 id，不能重复输出。
+  assert.equal(await page.locator('#storeSel option').count(), 4);
+  await page.getByRole('option', { name: '拉多加湖 · A', exact: true }).waitFor({ state: 'attached' });
+  await page.getByRole('option', { name: 'level_ban · B', exact: true }).waitFor({ state: 'attached' });
+  await page.getByRole('option', { name: '旧奥斯特罗格湖 · level_004_atm', exact: true }).waitFor({ state: 'attached' });
+  await page.locator('#storeSel').selectOption('level_004_atm');
+  await page.locator('#work > aside .ib .sub').filter({ hasText: '旧奥斯特罗格湖 · level_004_atm' }).waitFor();
   await water.selectOption('level_006_ladoga');
   assert.equal(await page.locator('.shops tbody tr').count(), 1);
   assert.deepEqual(errors, []);
