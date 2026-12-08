@@ -196,6 +196,23 @@ def _write_json(path, value):
         target.write("\n")
 
 
+def join_entrypoint_bytes():
+    return (
+        b"@echo off\r\n"
+        b"setlocal\r\n"
+        b"chcp 65001 >nul\r\n"
+        b'cd /d "%~dp0"\r\n'
+        b'if not exist "bin\\join.exe" (\r\n'
+        b"  echo [\xe9\x94\x99\xe8\xaf\xaf] \xe6\x89\xbe\xe4\xb8\x8d\xe5\x88\xb0 bin\\join.exe"
+        b"\xef\xbc\x8c\xe8\xaf\xb7\xe7\xa1\xae\xe8\xae\xa4\xe5\xb7\xb2\xe5\xae\x8c\xe6\x95\xb4"
+        b"\xe8\xa7\xa3\xe5\x8e\x8b Windows \xe5\x8f\x91\xe5\xb8\x83\xe5\x8c\x85\xe3\x80\x82\r\n"
+        b"  pause\r\n"
+        b"  exit /b 1\r\n"
+        b")\r\n"
+        b'start "" "bin\\join.exe"\r\n'
+    )
+
+
 def stage(package, target):
     package = Path(package).resolve()
     target = Path(target).resolve()
@@ -255,12 +272,11 @@ def stage(package, target):
             "config_key": public_key,
             "cert": "server.crt",
             "region": "CN",
+            "account": "player",
         },
     )
 
-    (target / "加入服务器.cmd").write_bytes(
-        b'@echo off\r\ncd /d "%~dp0"\r\nstart "" "bin\\join.exe"\r\n'
-    )
+    (target / "加入服务器.cmd").write_bytes(join_entrypoint_bytes())
     _write_json(
         target / "ofcl-package.json",
         {

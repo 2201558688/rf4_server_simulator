@@ -35,6 +35,20 @@ RFC8032_VECTORS = (
 )
 
 
+EXPECTED_JOIN_ENTRYPOINT = (
+    "@echo off\r\n"
+    "setlocal\r\n"
+    "chcp 65001 >nul\r\n"
+    'cd /d "%~dp0"\r\n'
+    'if not exist "bin\\join.exe" (\r\n'
+    "  echo [错误] 找不到 bin\\join.exe，请确认已完整解压 Windows 发布包。\r\n"
+    "  pause\r\n"
+    "  exit /b 1\r\n"
+    ")\r\n"
+    'start "" "bin\\join.exe"\r\n'
+).encode("utf-8")
+
+
 def make_package(path, root="OFCL-preview", separator="/"):
     prefix = f"{root}{separator}" if root else ""
     with zipfile.ZipFile(path, "w") as archive:
@@ -76,6 +90,7 @@ class StageOFCLPackageTest(unittest.TestCase):
             join = json.loads((target / "bin" / "join.json").read_text(encoding="utf-8"))
             self.assertEqual(join["config_url"], "https://127.0.0.1:443/.well-known/rf4-join.json")
             self.assertEqual(len(join["config_key"]), 44)
+            self.assertEqual(join["account"], "player")
 
             manifest = json.loads((target / "ofcl-package.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["source_release_tag"], "preview-test")
@@ -85,7 +100,7 @@ class StageOFCLPackageTest(unittest.TestCase):
             )
             self.assertEqual(
                 (target / "加入服务器.cmd").read_bytes(),
-                b'@echo off\r\ncd /d "%~dp0"\r\nstart "" "bin\\join.exe"\r\n',
+                EXPECTED_JOIN_ENTRYPOINT,
             )
 
     def test_reuses_existing_config_key(self):

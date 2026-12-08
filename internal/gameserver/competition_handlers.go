@@ -257,16 +257,31 @@ func hCompetitionJoin(ctx *Ctx) ([]byte, bool) {
 	if len(ints) > 0 && ints[len(ints)-1] >= 0 {
 		team = ints[len(ints)-1]
 	}
-	c, _, err := db.JoinCompetition(ctx.Sess.Srv.dbCtx(), compID, ctx.Sess.Userid, team)
+	ctxDB := ctx.Sess.Srv.dbCtx()
+	c, joined, err := db.JoinCompetition(ctxDB, compID, ctx.Sess.Userid, team)
 	if err != nil {
 		ctx.Log.Info("6/7 加入竞赛未成功", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
 		if errors.Is(err, store.ErrCompetitionFull) {
-			c, _ = db.GetCompetition(ctx.Sess.Srv.dbCtx(), compID)
+			c, _ = db.GetCompetition(ctxDB, compID)
 			if c != nil {
 				return encodeCompetitionValue(ctx, buildCompetitionObject(c))
 			}
 		}
 		return competitionNull(ctx)
+	}
+	// 生涯计数只在本轮真的新增报名行时累加：JoinCompetition 在「已报名」时
+	// 返回 joined=false（幂等），重连重发不会把参赛次数刷高。
+	// 不能改成「数 competition_member 行数」——退出竞赛、被踢、整场清理都会
+	// DELETE 该行，那样数出来的是「当前在报名中的场次」，生涯计数会往回掉。
+	if joined {
+		marker := careerCompetitionJoinMarker(ctx.Sess.Userid, compID)
+		if first, err := ctx.Sess.Srv.bumpCareerCounterOnce(
+			ctxDB, ctx.Sess.Userid, careerCounterCompetitions, marker,
+		); err != nil {
+			ctx.Log.Warn("6/7 参赛生涯计数失败", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
+		} else if first {
+			ctx.Log.Info("6/7 参赛生涯计数 +1", "comp", compID, "uid", ctx.Sess.Userid)
+		}
 	}
 	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
 }
@@ -621,8 +636,17 @@ func hCompetitionResults(ctx *Ctx) ([]byte, bool) {
 				WeightG: st.BestWeight, Grade: st.BestGrade, UpdatedTS: now,
 			})
 		}
-		if err := db.SaveCompetitionResults(ctxDB, c.ID, rows); err != nil {
-			ctx.Log.Error("6/3 竞赛结果落库失败", "comp", c.ID, "err", err)
+		// 标记、结果行与冠军计数必须原子提交：结果写入失败时标记会一起回滚，
+		// 后续 6/3 重试仍能补齐结果并只累计一次冠军。若标记/计数相关表不可用，
+		// 降级为只保存结果，避免为了统计卡永久丢掉比赛成绩。
+		if _, err := db.SaveCompetitionResultsOnce(
+			ctxDB, c.ID, rows, careerCounterResultsDonePrefix+c.ID, careerCounterWins,
+		); err != nil {
+			ctx.Log.Warn("6/3 竞赛原子结算失败，降级保存结果并跳过冠军计数",
+				"comp", c.ID, "err", err)
+			if saveErr := db.SaveCompetitionResults(ctxDB, c.ID, rows); saveErr != nil {
+				ctx.Log.Error("6/3 竞赛结果降级落库失败", "comp", c.ID, "err", saveErr)
+			}
 		}
 	}
 	return encodeCompetitionValue(ctx, buildCompetitionResultsObject(c.State, standings, ctx.Sess.Userid))

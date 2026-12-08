@@ -27,6 +27,31 @@ function Test-PathInside([string]$Path, [string]$Container) {
     return $Path.StartsWith($Container + $sep, [StringComparison]::OrdinalIgnoreCase)
 }
 
+function Assert-NoReparsePoint {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Container,
+        [string]$Label = '输出目录'
+    )
+
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return }
+
+    $full = Get-NormalizedDirPath $Path
+    $base = Get-NormalizedDirPath $Container
+    $relative = $full.Substring($base.Length).TrimStart('\', '/')
+    $parts = if ($relative) { $relative -split '[\\/]+' } else { @() }
+    $cursor = $base
+
+    foreach ($part in @('') + $parts) {
+        if ($part) { $cursor = Join-Path $cursor $part }
+        if (-not (Test-Path -LiteralPath $cursor)) { return }
+        $item = Get-Item -LiteralPath $cursor -Force
+        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "$Label 的现有路径包含 reparse point：$cursor"
+        }
+    }
+}
+
 function Assert-SafeOutputDir {
     [CmdletBinding()]
     param(
@@ -72,13 +97,20 @@ function Assert-SafeOutputDir {
 
     if ($WillDelete) {
         $insideAllowed = $false
+        $matchedAllowedRoot = $null
         foreach ($ok in $AllowedRoots) {
             if ([string]::IsNullOrWhiteSpace($ok)) { continue }
-            if (Test-PathInside $full (Get-NormalizedDirPath $ok)) { $insideAllowed = $true; break }
+            $allowedRoot = Get-NormalizedDirPath $ok
+            if (Test-PathInside $full $allowedRoot) {
+                $insideAllowed = $true
+                $matchedAllowedRoot = $allowedRoot
+                break
+            }
         }
         if (-not $insideAllowed) {
             throw "$Label 不在允许清理的目录内：$full（-Clean 只允许 $($AllowedRoots -join '、') 之下）"
         }
+        Assert-NoReparsePoint -Path $full -Container $matchedAllowedRoot -Label $Label
     }
 
     return $full

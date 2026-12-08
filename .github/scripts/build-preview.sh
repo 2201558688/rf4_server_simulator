@@ -113,38 +113,7 @@ with open(dst, "w", encoding="utf-8") as f:
     f.write("\n")
 PY
 
-cat > "${STAGE}/快速开始.txt" <<EOF
-rf4_server_simulator ${VERSION} 快速开始
-
-Commit: ${COMMIT_SHA}
-支持客户端版本：4.0.25034
-
-1. 安装证书
-   双击 certs\server.crt，选择“安装证书”。
-   证书存储位置选择“当前用户”或“本地计算机”。
-   将证书放入“受信任的根证书颁发机构”。
-   本证书仅用于本机测试，请勿用于公网服务。
-
-2. 修改 hosts
-   以管理员权限编辑：
-   C:\Windows\System32\drivers\etc\hosts
-   添加：
-   127.0.0.1 api.rf4game.ru
-   127.0.0.1 api.rf4game.com
-
-3. 启动
-   双击“启动服务器.cmd”，或运行 bin\launcher.exe。
-   需要单独启动联机客户端时，双击“加入服务器.cmd”，或运行 bin\join.exe。
-   统一控制中心：http://127.0.0.1:9500（运行控制 + 管理后台）
-   初始管理员：admin / admin123
-
-4. 注意
-   - 首次启动会自动创建 data 目录并导入静态数据。
-   - 不要上传或分享 config.yaml、certs、data。
-   - Preview 版本基于 main 分支当前提交构建，仅供测试。
-EOF
-
-printf '@echo off\r\ncd /d "%%~dp0"\r\nstart "" "bin\\launcher.exe"\r\n' > "${STAGE}/启动服务器.cmd"
+bash .github/scripts/stage-windows-quickstart.sh "${STAGE}" "${VERSION}" "${COMMIT_SHA}" preview
 
 cat > "${RELEASE_NOTES}" <<EOF
 # rf4_server_simulator ${VERSION}

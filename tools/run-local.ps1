@@ -6,7 +6,7 @@
     # 端口偏移：每个监听端口加上这个值，0 = 用 config.example.yaml 的默认端口。
     # 想和已运行的服务并存时用（例如 2000 → 443 变 2443），避免抢端口。
     [int]$PortOffset = 0,
-    # 跳过编译：不跑 OFCL 打包、不调 go，直接复用两份检出的 bin\（非复现有产物则报错）。
+    # 跳过编译：不跑 OFCL 打包、不调 go，复用本仓库 bin\ 和已有 OFCL 发布包。
     [switch]$NoBuild,
     # 组装完成后直接启动控制中心。
     [switch]$Run
@@ -20,10 +20,10 @@
 #   - 官方发布包就是「把 OFCL 包嵌进 rf4ss 包」（tools/stage_ofcl_package.py），
 #     本脚本复用同一条装配路径与同一个布局，不另造一套。
 #
-# 产物布局（与官方完整包一致；launcher 会自己向上找 seed.exe）：
-#   <OutDir>\seed.exe gameserver.exe gateway.exe admin.exe config.yaml data\ logs\
-#   <OutDir>\server_data\   <OutDir>\certs\join-config.key
+# 产物布局（与官方完整包一致）：
+#   <OutDir>\bin\seed.exe gameserver.exe gateway.exe admin.exe
 #   <OutDir>\bin\launcher.exe join.exe join-config-key.exe join.json
+#   <OutDir>\config.yaml data\ logs\ server_data\ certs\join-config.key
 #
 # 装完之后运行 <OutDir>\bin\launcher.exe，或本脚本加 -Run。
 $ErrorActionPreference = 'Stop'
@@ -105,10 +105,6 @@ if ($NoBuild) {
     if ($LASTEXITCODE -ne 0) { Fail 'OFCL 打包失败' }
     if (-not (Test-Path -LiteralPath $ofclZip)) { Fail "OFCL 打包后仍缺少 $ofclZip" }
 }
-foreach ($name in @('launcher.exe', 'join.exe', 'join-config-key.exe')) {
-    if (-not (Test-Path -LiteralPath (Join-Path $OFCLRepo "bin\$name"))) { Fail "缺少 $OFCLRepo\bin\$name" }
-}
-
 # ---- 2. 服务端 + OFCL 装进同一个目录 ----
 Write-Step '装配完整包（package-server.ps1 -OFCLZip）'
 $packageArgs = @('-OutDir', $OutDir, '-Clean', '-OFCLZip', $ofclZip)
@@ -116,11 +112,11 @@ if ($NoBuild) { $packageArgs += '-NoBuild' }
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\package-server.ps1') @packageArgs
 if ($LASTEXITCODE -ne 0) { Fail '装配失败' }
 
-foreach ($rel in @('seed.exe', 'gameserver.exe', 'gateway.exe', 'admin.exe',
+foreach ($rel in @('bin\seed.exe', 'bin\gameserver.exe', 'bin\gateway.exe', 'bin\admin.exe',
                    'bin\launcher.exe', 'bin\join.exe', 'server_data\static.sqlite3')) {
     if (-not (Test-Path -LiteralPath (Join-Path $OutDir $rel))) { Fail "装配结果缺少 $rel" }
 }
-Write-OK '布局正确（服务端在根，客户端在 bin\）'
+Write-OK '布局正确（服务端和客户端都在 bin\）'
 
 # ---- 3. 本地 config.yaml ----
 Write-Step '生成本地 config.yaml'
@@ -153,7 +149,7 @@ Write-OK 'config.yaml'
 Write-Step '初始化数据库（seed）'
 Push-Location $OutDir
 try {
-    $seedOut = & (Join-Path $OutDir 'seed.exe') -config config.yaml 2>&1
+    $seedOut = & (Join-Path $OutDir 'bin\seed.exe') -config config.yaml 2>&1
     if ($LASTEXITCODE -ne 0) {
         $seedOut | ForEach-Object { Write-Host "   $_" }
         Fail "seed 失败（exit $LASTEXITCODE）"
