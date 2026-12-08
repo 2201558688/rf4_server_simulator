@@ -174,6 +174,27 @@ test('active shop: name search beyond API cap, hidden drafts, blank vs zero, par
   assert.equal(await field('远端浮漂覆盖金币价').inputValue(),'1.23');
 });
 
+test('active shop: water dropdown shows 中文名（key）, table column keeps the short name', async t => {
+  const { page, field, errors } = await fixture(t);
+  await page.route(url => url.pathname === '/api/stores', route => route.fulfill({ json: [
+    { store_id: 'A', map_key: 'level_006_ladoga', item_count: 1, override_count: 0 },
+    { store_id: 'B', map_key: 'level_ban', item_count: 2, override_count: 0 },
+  ] }));
+  await page.route(url => url.pathname === '/api/fish/areas', route => route.fulfill({ json: [
+    { loc: '拉多加湖', level: 'level_006_ladoga' },
+  ] }));
+  await page.goto(origin + '#shop');
+  await field('甲店饵覆盖银价').waitFor();
+  const water = page.getByLabel('按水域定位店铺');
+  assert.deepEqual(await water.locator('option').allTextContents(), ['全部水域', '拉多加湖（level_006_ladoga）', 'level_ban']);
+  assert.deepEqual(await page.locator('.shops tbody tr td:nth-child(2)').allTextContents(), ['拉多加湖', 'level_ban']);
+  // storeKind 认不出这些 id 时回退成原始 id，那一段不能和末尾的 store_id 重复。
+  assert.deepEqual(await page.locator('#storeSel option').allTextContents(), ['请选择店铺', '拉多加湖 · A', 'level_ban · B']);
+  await water.selectOption('level_006_ladoga');
+  assert.equal(await page.locator('.shops tbody tr').count(), 1);
+  assert.deepEqual(errors, []);
+});
+
 test('active shop: cancelling or confirming a whole-item reset preserves other drafts', async t => {
   const { page, button, field, submit, status, saved, writes, errors } = await fixture(t);
   await page.goto(origin + '#shop/B/price');
