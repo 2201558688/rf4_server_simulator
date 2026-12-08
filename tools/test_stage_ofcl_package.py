@@ -7,7 +7,21 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from stage_ofcl_package import join_entrypoint_bytes, stage
+from stage_ofcl_package import stage
+
+
+EXPECTED_JOIN_ENTRYPOINT = (
+    "@echo off\r\n"
+    "setlocal\r\n"
+    "chcp 65001 >nul\r\n"
+    'cd /d "%~dp0"\r\n'
+    'if not exist "bin\\join.exe" (\r\n'
+    "  echo [错误] 找不到 bin\\join.exe，请确认已完整解压 Windows 发布包。\r\n"
+    "  pause\r\n"
+    "  exit /b 1\r\n"
+    ")\r\n"
+    'start "" "bin\\join.exe"\r\n'
+).encode("utf-8")
 
 
 def make_package(path, root="OFCL-preview", separator="/"):
@@ -61,7 +75,7 @@ class StageOFCLPackageTest(unittest.TestCase):
             )
             self.assertEqual(
                 (target / "加入服务器.cmd").read_bytes(),
-                join_entrypoint_bytes(),
+                EXPECTED_JOIN_ENTRYPOINT,
             )
 
     def test_reuses_existing_config_key(self):

@@ -150,9 +150,9 @@ $manifest = [ordered]@{
     built_at    = (Get-Date).ToString('o')
     binaries    = @(
         foreach ($name in $targets) {
-            [ordered]@{ name = $built[$name].Name; bytes = $built[$name].Size; sha256 = $built[$name].Hash }
+            [ordered]@{ name = "bin/$($built[$name].Name)"; bytes = $built[$name].Size; sha256 = $built[$name].Hash }
         }
-        [ordered]@{ name = 'seed.exe'; bytes = (Get-Item $seedOut).Length; sha256 = $seedHash }
+        [ordered]@{ name = 'bin/seed.exe'; bytes = (Get-Item $seedOut).Length; sha256 = $seedHash }
     )
 }
 $manifestPath = Join-Path $OutDir 'build-manifest.json'

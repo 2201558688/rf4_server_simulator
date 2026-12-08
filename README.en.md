@@ -40,7 +40,7 @@ The complete ZIP automatically embeds the newest OFCL tools for the matching rel
 1. Open [Releases](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) and download the Windows x64 ZIP ending in `windows-amd64.zip`. Extract it completely; do not choose `Source code`.
 2. Prepare the **4.0.25034** client. The extracted `快速开始.txt` is the authoritative first-run sequence for that package; this README only explains which entry to use.
 3. Double-click `启动服务器.cmd` (equivalent to `bin\launcher.exe`) and wait for the [local control center](http://127.0.0.1:9500/) to become ready. This entry only initializes, starts, and supervises the server; it does not sign you into the game.
-4. Double-click `加入服务器.cmd` (equivalent to `bin\join.exe`). For local play use `127.0.0.1:443` with the default player account `player` / `player123`. For LAN play, enter the address supplied by the host. The join tool prepares the certificate, hosts, game session, and client launch; allow any Windows UAC prompt.
+4. Double-click `加入服务器.cmd` (equivalent to `bin\join.exe`). For local play use `127.0.0.1:443` with the default player account `player` / `player123`. For LAN play, enter the address supplied by the host. The join tool prepares the certificate, hosts, game session, and client launch; allow any Windows UAC prompt, and select `rf4_x64.exe` if the client is not found automatically.
 5. To manage characters or gameplay settings, open the admin panel from the control center at `http://127.0.0.1:9500/admin/`. The Windows bundle defaults to `admin` / `admin123`.
 
 To try recently merged features, choose a release marked **Pre-release** on the [all releases](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) page. Preview releases update faster and may include changes that have not received as much validation. Back up your save data and configuration before updating; see [Data and backups](docs/deploy.md#数据).
@@ -56,6 +56,8 @@ docker compose -f docker/compose.yaml up -d --build --wait
 The Docker admin panel is available at `http://127.0.0.1:8080/`. Configure and start the client separately. See the [Docker Compose guide](docker/README.md) for platform requirements, saves, and client access. A [single-container option](DOCKER.md) is also available.
 
 The repository-level `开发启动服务端.cmd` and `开发打包服务端.cmd` scripts are developer tools. They require Go **1.27.3+**, do not embed the OFCL launcher/join tools, and cannot replace the Windows bundle produced by Release/Preview. For a source build, configuration, and manual startup, read the [deployment guide](docs/deploy.md).
+
+The former `一键启动服务端.cmd` and `一键打包服务端.cmd` scripts have been renamed to `开发启动服务端.cmd` and `开发打包服务端.cmd`.
 
 ## Current progress
 

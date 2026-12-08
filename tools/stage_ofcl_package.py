@@ -83,6 +83,7 @@ def join_entrypoint_bytes():
     return (
         b"@echo off\r\n"
         b"setlocal\r\n"
+        b"chcp 65001 >nul\r\n"
         b'cd /d "%~dp0"\r\n'
         b'if not exist "bin\\join.exe" (\r\n'
         b"  echo [\xe9\x94\x99\xe8\xaf\xaf] \xe6\x89\xbe\xe4\xb8\x8d\xe5\x88\xb0 bin\\join.exe"

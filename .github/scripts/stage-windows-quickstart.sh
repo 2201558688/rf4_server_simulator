@@ -42,6 +42,7 @@ Commit: ${COMMIT_SHA}
    - 局域网联机：切换到局域网模式，填写服主提供的服务器地址。
    登录器会校验服务端配置、准备证书与 hosts，并启动游戏。
    如果 Windows 弹出 UAC 授权提示，请允许后继续。
+   首次如果未自动找到游戏客户端，请按提示选择 rf4_x64.exe。
 
 3. 管理服务端
    在控制中心打开管理后台：http://127.0.0.1:9500/admin/
@@ -56,14 +57,15 @@ Commit: ${COMMIT_SHA}
    - 不要上传或分享 config.yaml、certs、data。${channel_note}
 EOF
 
-cat > "${STAGE}/启动服务器.cmd" <<'EOF'
-@echo off
-setlocal
-cd /d "%~dp0"
-if not exist "bin\launcher.exe" (
-  echo [错误] 找不到 bin\launcher.exe，请确认已完整解压 Windows 发布包。
-  pause
-  exit /b 1
-)
-start "" "bin\launcher.exe"
-EOF
+printf '%s\r\n' \
+  '@echo off' \
+  'setlocal' \
+  'chcp 65001 >nul' \
+  'cd /d "%~dp0"' \
+  'if not exist "bin\launcher.exe" (' \
+  '  echo [错误] 找不到 bin\launcher.exe，请确认已完整解压 Windows 发布包。' \
+  '  pause' \
+  '  exit /b 1' \
+  ')' \
+  'start "" "bin\launcher.exe"' \
+  > "${STAGE}/启动服务器.cmd"

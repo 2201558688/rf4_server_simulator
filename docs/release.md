@@ -14,6 +14,8 @@ rf4ss 的 GitHub Release 和 Preview 工作流会自动下载对应通道的最�
 | 源码开发者启动服务端 | `开发启动服务端.cmd` | 需要 Go 1.27.3+；不包含 OFCL。 |
 | 源码开发者生成仅服务端包 | `开发打包服务端.cmd` | 生成 `bin/` + `tools/` 的开发包；不能替代完整玩家包。 |
 
+旧名 `一键启动服务端.cmd`、`一键打包服务端.cmd` 已分别更名为 `开发启动服务端.cmd`、`开发打包服务端.cmd`。
+
 ## 发布流程
 
 1. `fetch-ofcl-release.sh` 读取 `OpenFisherCommunity/OFCL`：
