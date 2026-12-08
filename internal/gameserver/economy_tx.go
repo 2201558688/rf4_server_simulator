@@ -280,7 +280,7 @@ func (s *Server) prepareNewItem(ctx context.Context, uid int64, itemID, containe
 		}
 		writeItemQty(cls.Class, obj, 1)
 	}
-	s.materializeInto(ctx, cls.Class, def, obj, guid, 1, 1)
+	s.materializeInto(ctx, cls.Class, def, obj, guid, uid, 1, 1)
 	if idx := fieldIdxByCS(cls.Class, csCreated); idx >= 0 {
 		obj.Fields[idx].Num = ptrU64(uint64(netTicksNow()))
 	}

@@ -245,7 +245,7 @@ func (s *Server) lureActiveHookGUID(ctx context.Context, lureGUID string) string
 	if len(items) == 0 {
 		return ""
 	}
-	if g := lureHookItemGUID(items, lureActiveOrdinal(fields, len(items))); g != "" {
+	if g := lureHookItemGUID(items, s.lureActiveOrdinal(ctx, row, len(items))); g != "" {
 		return g
 	}
 	for i := range items {

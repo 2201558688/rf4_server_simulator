@@ -771,46 +771,25 @@ func TestLureHookMountRollsBackOnWriteFailure(t *testing.T) {
 	}
 }
 
-// lureTestActiveOrdinal 读落库拟饵的活动钩下标（f1，nkogmkobfng）。
+// lureTestActiveOrdinal 读 lure_state 从表中的活动钩下标。
 func lureTestActiveOrdinal(t *testing.T, s *Server, lureGUID string) int {
 	t.Helper()
-	row, err := s.DB.GetItemByGUID(t.Context(), lureGUID)
-	if err != nil || row == nil {
-		t.Fatalf("读取拟饵 %s: %v", lureGUID, err)
+	var v int
+	if err := s.DB.SQL.QueryRowContext(t.Context(),
+		`SELECT active_ordinal FROM lure_state WHERE guid=?`, lureGUID).Scan(&v); err != nil {
+		t.Fatalf("读取拟饵活动钩下标 %s: %v", lureGUID, err)
 	}
-	fields, err := FieldsFromJSON(row.FieldsJSON)
-	if err != nil {
-		t.Fatalf("解析拟饵字段: %v", err)
-	}
-	k := fieldIdxByCS(row.WireClass, "nkogmkobfng")
-	if k < 0 || k >= len(fields) || fields[k].Num == nil {
-		return 0
-	}
-	return int(u64Of(fields[k].Num))
+	return v
 }
 
-// setLureTestActiveOrdinal 直写活动钩下标（模拟客户端早已把 f1 指到
-// 后面的槽）。
+// setLureTestActiveOrdinal 直写 lure_state 从表中的活动钩下标。
 func setLureTestActiveOrdinal(t *testing.T, s *Server, lureGUID string, v int) {
 	t.Helper()
 	row, err := s.DB.GetItemByGUID(t.Context(), lureGUID)
 	if err != nil || row == nil {
 		t.Fatalf("读取拟饵 %s: %v", lureGUID, err)
 	}
-	fields, err := FieldsFromJSON(row.FieldsJSON)
-	if err != nil {
-		t.Fatal(err)
-	}
-	k := fieldIdxByCS(row.WireClass, "nkogmkobfng")
-	if k < 0 || k >= len(fields) {
-		t.Fatal("拟饵缺活动钩下标字段")
-	}
-	fields[k].Num = ptrU64(uint64(v))
-	fj, err := FieldsToJSON(fields)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.DB.UpdateItemFields(t.Context(), lureGUID, fj, row.Qty, row.Durability, row.Workmanship, row.RigGUID); err != nil {
+	if err := s.setLureActiveOrdinal(t.Context(), row, v); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -1039,16 +1018,14 @@ func TestRepairLureHookSlotsAdjustsActiveOrdinal(t *testing.T) {
 	if err != nil || def == nil {
 		t.Fatal(err)
 	}
-	// 模拟 v3~v7 遗留：槽 0 是 :r 垫底钩，活动钩 f1=2（原下标 2）。剥离
-	// 后数组 [F1,F2]，活动钩应随迁到 1，不得机械回落 0 切走活动钩。
+	// 模拟 v3~v7 遗留：槽 0 是 :r 垫底钩，活动钩下标 2（存 lure_state）。
+	// 剥离后数组 [F1,F2]，活动钩应随迁到 1，不得机械回落 0 切走活动钩。
 	fields[idx].Val.Items[0] = s.lureHookAt(t.Context(), defAttrs(def), lure.GUID, 0,
 		lureRestoredHookKey(0), row.Workmanship, row.Durability)
 	if fields[idx].Val.Items[0] == nil {
 		t.Skip("定义槽 0 无出厂钩配置")
 	}
-	if k := fieldIdxByCS(row.WireClass, "nkogmkobfng"); k >= 0 && k < len(fields) {
-		fields[k].Num = ptrU64(2)
-	}
+	setLureTestActiveOrdinal(t, s, lure.GUID, 2)
 	fj, err := FieldsToJSON(fields)
 	if err != nil {
 		t.Fatal(err)
@@ -1075,9 +1052,118 @@ func TestRepairLureHookSlotsAdjustsActiveOrdinal(t *testing.T) {
 	if n := len(afterFields[idx].Val.Items); n != 2 {
 		t.Fatalf("剥离后应剩 2 个元素，实得 %d", n)
 	}
-	if k := fieldIdxByCS(row.WireClass, "nkogmkobfng"); k >= 0 && k < len(afterFields) {
-		if got := int(u64Of(afterFields[k].Num)); got != 1 {
-			t.Fatalf("剥离垫底钩后活动钩应随迁到 1，实得 %d", got)
-		}
+	if got := lureTestActiveOrdinal(t, s, lure.GUID); got != 1 {
+		t.Fatalf("剥离垫底钩后活动钩应随迁到 lure_state 下标 1，实得 %d", got)
 	}
+}
+
+// 新建拟饵的 f1 必须是物理下沉系数，而不是历史的活动钩下标 0。
+func TestCreateItemStoresRetrieveSinkF1(t *testing.T) {
+	t.Parallel()
+	s, _ := newRigTestServer(t)
+	const uid = int64(1000001)
+	lure, err := s.CreateItem(t.Context(), uid, "crankbaits_1702", "backpack", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := math.Float32bits(float32(lureRetrieveSinkF1))
+	if got := lureStoredF1Bits(t, s, lure.GUID); got != want {
+		t.Fatalf("新建拟饵 f1 应为 %08x，实得 %08x", want, got)
+	}
+}
+
+// ItemToTree 是纯投影：f1 取已落库的物理值，构造树不得写回 FieldsJSON。
+func TestItemToTreeUsesStoredRetrieveSinkF1(t *testing.T) {
+	t.Parallel()
+	s, _ := newRigTestServer(t)
+	const uid = int64(1000001)
+	lure, err := s.CreateItem(t.Context(), uid, "crankbaits_1702", "backpack", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := mustItem(t, s.DB, lure.GUID)
+	tree, err := s.ItemToTree(t.Context(), before)
+	if err != nil || tree == nil {
+		t.Fatalf("构造拟饵物品树失败: %v", err)
+	}
+	k := fieldIdxByCS(before.WireClass, "nkogmkobfng")
+	if k < 0 || k >= len(tree.Fields) || tree.Fields[k].Num == nil {
+		t.Fatal("下发树缺拟饵 f1")
+	}
+	want := math.Float32bits(float32(lureRetrieveSinkF1))
+	if got := uint32(u64Of(tree.Fields[k].Num)); got != want {
+		t.Fatalf("下发 f1 应为 %08x，实得 %08x", want, got)
+	}
+	after := mustItem(t, s.DB, lure.GUID)
+	if after.FieldsJSON != before.FieldsJSON {
+		t.Fatal("ItemToTree 不应写回 FieldsJSON")
+	}
+}
+
+// 活动钩状态随 item 行删除清理，不留孤儿。
+func TestLureStateClearedOnItemDelete(t *testing.T) {
+	t.Parallel()
+	s, db := newRigTestServer(t)
+	const uid = int64(1000001)
+	lure, err := s.CreateItem(t.Context(), uid, "crankbaits_1702", "backpack", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setLureTestActiveOrdinal(t, s, lure.GUID, 2)
+	lureTestActiveOrdinal(t, s, lure.GUID) // 确认行已写入
+	if _, err := db.SQL.ExecContext(t.Context(), `DELETE FROM item WHERE guid=?`, lure.GUID); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := db.SQL.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM lure_state WHERE guid=?`, lure.GUID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("item 删除后 lure_state 应清空，实得 %d 行", n)
+	}
+}
+
+// 新建拟饵落库时 materializeInto 就补 lure_state 行；重复物化不得覆盖已维护的下标。
+func TestLureStateRowCreatedOnNewItem(t *testing.T) {
+	t.Parallel()
+	s, db := newRigTestServer(t)
+	const uid = int64(1000001)
+	lure, err := s.CreateItem(t.Context(), uid, "crankbaits_1702", "backpack", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotUID int64
+	var ordinal int
+	if err := db.SQL.QueryRowContext(t.Context(),
+		`SELECT uid,active_ordinal FROM lure_state WHERE guid=?`, lure.GUID).Scan(&gotUID, &ordinal); err != nil {
+		t.Fatalf("新建拟饵应已有 lure_state 行: %v", err)
+	}
+	if gotUID != uid || ordinal != 0 {
+		t.Fatalf("新建拟饵 lure_state 应 uid=%d ordinal=0，实得 uid=%d ordinal=%d", uid, gotUID, ordinal)
+	}
+	// 已装/拆钩维护过的下标不能被后续物化的 ON CONFLICT DO NOTHING 冲掉。
+	setLureTestActiveOrdinal(t, s, lure.GUID, 2)
+	def, derr := s.DB.GetItemDef(t.Context(), lure.NumericID)
+	if derr != nil || def == nil {
+		t.Fatalf("读拟饵定义: %v", derr)
+	}
+	obj := proto.Obj(lure.WireClass, uint32(lure.TypeID))
+	s.materializeInto(t.Context(), lure.WireClass, def, obj, lure.GUID, lure.UID, lure.Workmanship, lure.Durability)
+	if got := lureTestActiveOrdinal(t, s, lure.GUID); got != 2 {
+		t.Fatalf("重复物化不应覆盖已有活动钩下标，实得 %d", got)
+	}
+}
+
+func lureStoredF1Bits(t *testing.T, s *Server, lureGUID string) uint32 {
+	t.Helper()
+	row := mustItem(t, s.DB, lureGUID)
+	fields, err := FieldsFromJSON(row.FieldsJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := fieldIdxByCS(row.WireClass, "nkogmkobfng")
+	if k < 0 || k >= len(fields) || fields[k].Num == nil {
+		t.Fatal("拟饵缺 f1 字段")
+	}
+	return uint32(u64Of(fields[k].Num))
 }
