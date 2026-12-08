@@ -49,6 +49,26 @@ Copy-Item config.example.yaml config.yaml
 
 也可使用 `make build`。源码构建只生成 rf4ss 服务端二进制，产物默认位于 `bin/`。正式版/预览版工作流会额外下载最新 OFCL 包并嵌入客户端程序；本地如果要从源码组装完整包，请使用 GitHub Actions 产物或自行取得 [OFCL](https://github.com/OpenFisherCommunity/OFCL) 的最新标准包。依赖为纯 Go 实现，SQLite 驱动使用 `modernc.org/sqlite`，无需 CGO。开发验证命令见[贡献指南](../CONTRIBUTING.md)；协议语料回环可运行 `make corpus`，本地没有语料文件时会自动跳过。
 
+### 从两份源码组装可运行目录
+
+只 clone 本仓库时没有 `launcher.exe`/`join.exe`（它们在 OFCL 仓库），只 clone OFCL 时没有服务端，两者都无法单独跑起来。把 OFCL 检出放在本仓库同级目录后运行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\run-local.ps1
+```
+
+脚本走的是发布工作流同一条装配路径（`package-server.ps1 -OFCLZip` → `stage_ofcl_package.py`），产出 `dist\ofcl-local\`：服务端四个程序在根目录，OFCL 的 `launcher.exe`/`join.exe` 在 `bin\`，`certs\join-config.key` 与 `bin\join.json` 已按本机登录端口生成并配对，`config.yaml` 由模板派生并替换了三个占位密钥，`seed` 已跑过一次。之后双击 `dist\ofcl-local\bin\launcher.exe`，需要联机客户端时运行同目录的 `join.exe`。
+
+常用参数：
+
+- `-OFCLRepo <目录>`：OFCL 检出不在同级目录时指定。
+- `-OutDir <目录>`：换输出目录。
+- `-PortOffset 2000`：整套监听端口平移 2000（443→2443、9500→11500 …），用来和已运行实例并存；此时控制中心要用 `bin\launcher.exe -panel-addr 127.0.0.1:11500` 启动。
+- `-NoBuild`：跳过编译，复用两份检出的 `bin\`。
+- `-Run`：装完直接拉起控制中心。
+
+`join.json` 的 `config_url` 跟随 `gateway.login_addr` 的端口，`config_key` 取自 `certs/join-config.key`；两者必须配对，否则 join 会报「签名密钥标识与信任公钥不匹配」。改过端口或密钥后重新跑一次脚本即可。
+
 启动前编辑 `config.yaml`：
 
 - 将 `gateway.advertise_host` 设置为客户端可用于实时连接的地址。
