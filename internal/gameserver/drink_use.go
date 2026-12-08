@@ -42,7 +42,7 @@ func currentConditionForUseTx(ctx context.Context, tx *sql.Tx, uid int64) (store
 
 // useAlcoholDrink 将扣物、酒兴/消耗品恢复和业务回执一起提交；其它物品沿用原处理器。
 // 酒类按经验加成规则（drink_rules.go），食品/热饮按状态恢复规则
-// （consumableRestoreForItem：咖啡→精力、茶→舒适度、可可→饱食+精力、食品→饱食度）。
+// （consumableRestoreForItem：咖啡→精力+少量饱食度、茶→舒适度、可可→饱食+精力、食品→饱食度）。
 func (s *Server) useAlcoholDrink(ctx *Ctx) ([]byte, bool) {
 	if !s.requireDB(ctx) {
 		return nil, false
