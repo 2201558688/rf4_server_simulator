@@ -3,6 +3,8 @@
 # 本脚本不依赖 OFCL launcher，默认在当前控制台窗口内启动并守护各进程
 # （日志仍写入 logs/），全部就绪后自动打开默认浏览器访问管理后台。
 #
+# 本脚本是源码仓库/仅服务端开发包入口，不是玩家完整包里的“启动服务器.cmd”。
+#
 # 用法：
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools/start-server.ps1
 #   可选参数：
@@ -47,11 +49,6 @@ function Fail([string]$text) {
 
 # ---- 0. 前置检查 ----
 Write-Step '检查环境'
-
-if (-not (Get-Command go -ErrorAction SilentlyContinue)) {
-    Fail '找不到 go 命令。请先安装 Go 1.27+ 并加入 PATH。'
-}
-Write-OK "Go: $((& go version))"
 
 $configFull = if ([IO.Path]::IsPathRooted($ConfigPath)) { $ConfigPath } else { Join-Path $root $ConfigPath }
 if (-not (Test-Path -LiteralPath $configFull)) {
@@ -139,7 +136,7 @@ function Ensure-LANFirewallRules([int]$loginPort, [int]$realtimePort) {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]$identity
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        Write-Warn "当前非管理员权限，无法自动配置防火墙；若同局域网好友连不上，请以管理员身份运行一次：一键启动服务端.cmd -LAN"
+        Write-Warn "当前非管理员权限，无法自动配置防火墙；若同局域网好友连不上，请以管理员身份运行一次：开发启动服务端.cmd -LAN"
         return
     }
     $rules = @(
@@ -181,6 +178,10 @@ foreach ($name in @('gateway', 'gameserver', 'admin', 'seed')) {
     if (-not (Test-Path -LiteralPath (Join-Path $binFull "$name.exe"))) { $needBuild = $true }
 }
 if ($needBuild) {
+    if (-not (Get-Command go -ErrorAction SilentlyContinue)) {
+        Fail '缺少服务端二进制，且找不到 go 命令。请安装 Go 1.27.3+ 并加入 PATH。'
+    }
+    Write-OK "Go: $((& go version))"
     Write-Step '构建（bin/）'
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'build.ps1')
     if ($LASTEXITCODE -ne 0) { Fail "build.ps1 失败（exit $LASTEXITCODE）" }
