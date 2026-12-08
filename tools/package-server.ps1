@@ -12,11 +12,15 @@
 #     -Zip        额外打成一个 zip
 #     -Clean      先清空输出目录
 #     -NoVendor   不复制 server_data（静态库约 19MB，不需要时跳过）
+#     -OFCLZip    可选：把这份 OFCL 客户端发布包（zip）嵌进产物，得到「解压即用」的完整包。
+#                 不指定时产物只有服务端，用户还需自行取得 OFCL 的 launcher.exe 才能用控制中心。
+#                 这是两个仓库之间唯一的衔接点；嵌什么由调用方指定，本脚本不联网、不猜版本。
 param(
     [string]$OutDir = '',
     [switch]$Zip,
     [switch]$Clean,
-    [switch]$NoVendor
+    [switch]$NoVendor,
+    [string]$OFCLZip = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -151,6 +155,24 @@ $manifest = [ordered]@{
 $manifestPath = Join-Path $OutDir 'build-manifest.json'
 $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
 Write-OK 'build-manifest.json'
+
+# ---- 可选：嵌入 OFCL 客户端（两个仓库的唯一衔接点）----
+# 只做一次 zip 内 → 产物目录的文件搬运，不联网、不改 OFCL 的目录结构：
+# stage_ofcl_package.py 已经定义了「哪些文件属于客户端、放在哪个位置」以及
+# join.json 的公钥派生与签名，这里直接复用，避免第二套口径。
+if ($OFCLZip) {
+    Write-Step 'embed OFCL client'
+    $ofclFull = if ([IO.Path]::IsPathRooted($OFCLZip)) { $OFCLZip } else { Join-Path $root $OFCLZip }
+    if (-not (Test-Path -LiteralPath $ofclFull)) {
+        Fail "OFCL package not found: $ofclFull"
+    }
+    if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
+        Fail 'embedding OFCL needs python (tools/stage_ofcl_package.py)'
+    }
+    & python (Join-Path $root 'tools\stage_ofcl_package.py') $ofclFull $OutDir
+    if ($LASTEXITCODE -ne 0) { Fail "embed OFCL failed (exit $LASTEXITCODE)" }
+    Write-OK 'OFCL client embedded (launcher.exe / join.exe / join-config-key.exe / bin\join.json)'
+}
 
 # ---- 可选打包 ----
 if ($Zip) {
