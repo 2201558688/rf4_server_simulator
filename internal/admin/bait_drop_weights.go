@@ -376,7 +376,7 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 		}
 		p, hasPaint := paints[key]
 		if hasPaint {
-			if pw := paint.WeightAt(p, x, z, true, depthKnown, depth); pw >= 0 {
+			if pw := paint.WeightAtBands(p, depthKnown, depth); pw >= 0 {
 				baseW = pw
 			}
 		}
