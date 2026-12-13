@@ -51,23 +51,55 @@ type FishPaint struct {
 	ZoneCells [][2]int `json:"zone_cells,omitempty"`
 
 	// ===== 以下为本 PR 新增字段：只声明与提供纯计算方法，当前无任何调用方 =====
+	// 四个隐形列不带 omitempty：导出整图时即使为空也必须写出 []/0，让导入侧
+	// UnmarshalJSON 能按「键出现与否」区分「明确清空」与「老包没有这列」。
+	// 老包（v1）无这些键 → Provided=false → 回填旧值保护历史数据；新包有键
+	// （含空数组/0）→ Provided=true → 尊重包的清空意图。见 UnmarshalJSON。
 	// FixedPoints 是这条鱼自己的热点几何：圆心 X/Z、半径 Radius、形状 Shape 与休眠 Dormant。
-	FixedPoints []FixedPoint `json:"zone_fixed_points,omitempty"`
+	FixedPoints []FixedPoint `json:"zone_fixed_points"`
 	// SharedPoints 是同科其它鱼同步过来的临时热点；水深带/权重/自身几何不跨鱼复制。
-	SharedPoints []FixedPoint `json:"zone_shared_points,omitempty"`
+	SharedPoints []FixedPoint `json:"zone_shared_points"`
 	// DepthBands 是这条鱼适合的水深区间 [[min,max],...]（米，闭区间，可多段）。
-	DepthBands [][2]float64 `json:"zone_depth_bands,omitempty"`
+	DepthBands [][2]float64 `json:"zone_depth_bands"`
 	// PrefDepth 是这条鱼在这张图上的最爱水深（米）；0 = 未设置。
-	PrefDepth float64 `json:"zone_pref_depth,omitempty"`
+	PrefDepth float64 `json:"zone_pref_depth"`
 
 	// ActivitySource 是当前活动区口径开关，json:"-" 不序列化、不落库，
 	// 由 store 读 fish_paint 时按 tunable fish_paint_activity_source 赋值；
 	// 空串等价于 auto。WeightAt 据此决定走涂格优先回落还是只看深度带。
 	ActivitySource string `json:"-"`
-	// FixedPointsProvided 标记本次请求显式提供了固定点字段（即使为空数组），
-	// json:"-" 不序列化。SetFixedPoints 置 true 后，store 的 reconcileInvisibleCols
-	// 不再用库内旧点回填，空数组才能真正清空；普通整行保存保持 false 走回填保护。
-	FixedPointsProvided bool `json:"-"`
+	// 四个 Provided 标记本次请求是否显式携带了对应字段（即使为空数组/0）。
+	// json:"-" 不序列化。见 FishPaint.UnmarshalJSON：整行保存 decode 时按 key
+	// 出现与否置位；store 的 reconcileInvisibleCols 只回填「未携带」的列，
+	// 显式带空数组/0 就是「清空」意图，不能被库内旧值顶回来。
+	// 老前端不携带这些 key 时保持 false，仍走回填保护历史数据。
+	FixedPointsProvided  bool `json:"-"`
+	SharedPointsProvided bool `json:"-"`
+	DepthBandsProvided   bool `json:"-"`
+	PrefDepthProvided    bool `json:"-"`
+}
+
+// UnmarshalJSON 在常规解析之外记录四个「隐形列」是否出现在本请求的 JSON 里。
+// 空数组是合法的「删空所有热点/深度带」意图，不能因为 len==0 被 store 回填；
+// 而老前端整行保存不带这些键时仍要回填保护（见 reconcileInvisibleCols）。
+// 一次覆盖四列，避免修了固定点又冒出「深度带被回填」的第四条。
+// alias 类型避免递归；FixedPoint 自身的 UnmarshalJSON 仍会正常调用。
+func (p *FishPaint) UnmarshalJSON(data []byte) error {
+	type plain FishPaint
+	var out plain
+	if err := json.Unmarshal(data, &out); err != nil {
+		return err
+	}
+	*p = FishPaint(out)
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	_, p.FixedPointsProvided = fields["zone_fixed_points"]
+	_, p.SharedPointsProvided = fields["zone_shared_points"]
+	_, p.DepthBandsProvided = fields["zone_depth_bands"]
+	_, p.PrefDepthProvided = fields["zone_pref_depth"]
+	return nil
 }
 
 // FixedPoint 是一个固定点（热点区的代表落点），同时承载热点几何。

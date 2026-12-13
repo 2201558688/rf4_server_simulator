@@ -52,3 +52,30 @@ func TestMaxHotspotsTightened(t *testing.T) {
 		t.Fatal("超过 MaxHotspots 应被 ValidateFixedPoints 拒绝")
 	}
 }
+
+// TestClampRadiusBeforeBudget 锁定审核 P2-3：SetFixedPoints 必须先夹半径再算休眠预算。
+// 旧顺序用超限半径把点判成超额并休眠，夹小半径后不重算 -> 留下错误的 dormant。
+func TestClampRadiusBeforeBudget(t *testing.T) {
+	ctx := context.Background()
+	d := &zoneConfigDeps{mapHalfWidthM: 8}
+	// 活动区 200 格 × 64 = 12800 m²：半径 200 的热点(125664 m²×3.75)会超额，
+	// 夹到 8 后(约 201 m²×3.75)远在预算内。
+	d.water = make([]WaterCell, 200)
+	for i := range d.water {
+		d.water[i] = WaterCell{GX: i, GZ: 0, Depth: 10}
+	}
+	d.paintRows = []FishPaint{{Loc: "lake", FishKey: "carp", Mode: "global", ZoneEnabled: true,
+		Weight: 20, FixedPoints: []FixedPoint{{X: 100, Z: 100, Radius: 200, Shape: "round", XPresent: true, ZPresent: true, Active: true}}}}
+	points := []FixedPoint{{X: 100, Z: 100, XPresent: true, ZPresent: true}}
+
+	saved, slept, err := NewService(d).SetFixedPoints(ctx, "lake", "carp", points, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(slept) != 0 {
+		t.Fatalf("夹半径后应回到预算内、不再休眠，实得 slept=%v", slept)
+	}
+	if len(saved) != 1 || saved[0].Radius != 8 || saved[0].Dormant {
+		t.Fatalf("落库点应是夹后半径 8 且未休眠，实得 %+v", saved)
+	}
+}

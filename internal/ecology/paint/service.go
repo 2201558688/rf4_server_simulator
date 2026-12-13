@@ -675,17 +675,20 @@ func (sv *Service) SavePaint(ctx context.Context, p *FishPaint, actor string) ([
 		warnings = append(warnings, saveWarn("warn", "水纹读取失败，热点休眠预算未执行: %v", cellsErr))
 		sv.Deps.Warn("水纹读取失败", "loc", p.Loc, "err", cellsErr)
 	}
-	// 水深活动带：老配置空值不能当成「清空」把它抹掉；新增鱼按本图活跃水层换算补一份。
-	// 由此偏爱水深传 0 会被库内旧值顶回，当前无法显式清零，只允许正数覆盖。
-	if len(p.DepthBands) == 0 || p.PrefDepth <= 0 {
+	// 水深活动带 / 偏爱水深：老前端不携带这两个键时，空值按「未配置」继承旧行
+	// （保护历史数据）；整行保存一旦显式带了键（UnmarshalJSON 置 Provided），
+	// 空数组/0 就是「清空」意图，不再被旧值顶回——与 fixed/shared 四列同口径。
+	needBands := !p.DepthBandsProvided && len(p.DepthBands) == 0
+	needPref := !p.PrefDepthProvided && p.PrefDepth <= 0
+	if needBands || needPref {
 		if old != nil {
-			if len(p.DepthBands) == 0 {
+			if needBands {
 				p.DepthBands = old.DepthBands
 			}
-			if p.PrefDepth <= 0 {
+			if needPref {
 				p.PrefDepth = old.PrefDepth
 			}
-		} else if len(p.DepthBands) == 0 && p.PrefDepth <= 0 {
+		} else if needBands && needPref {
 			if bands, pref, ok := sv.defaultLayerDepthFor(ctx, p.Loc, p.FishKey); ok {
 				p.DepthBands = bands
 				p.PrefDepth = pref
@@ -1436,6 +1439,10 @@ func (sv *Service) SetFixedPoints(ctx context.Context, loc, fishKey string, poin
 	p.FixedPoints = accepted
 	p.FixedPointsProvided = true
 	p.NormalizeFixedPoints()
+	// 审核 P2-3：先按地图半宽夹半径，再算休眠预算。预算按半径算面积，
+	// 用超限半径会把点误休眠；夹小后不重算就会留下错误的 dormant 状态。
+	// 与 SavePaint 开头顺序一致（见 SavePaint 的 clampRadiusToMap 注释）。
+	sv.clampRadiusToMap(ctx, p)
 	var slept []SleptPoint
 	// 一次取全图水纹：本鱼预算归一与同科重算共用，避免成员循环里重复扫描。
 	cells, _ := sv.Deps.ListFishWaterCells(ctx, p.Loc)
@@ -1448,7 +1455,6 @@ func (sv *Service) SetFixedPoints(ctx context.Context, loc, fishKey string, poin
 	}
 	// 与 persistHotspotDormancy 同理：预算刚把点标成 Dormant，整行保存前必须
 	// 同步 Active，否则这里会绕过窄写 helper 写出 active:true,dormant:true。
-	sv.clampRadiusToMap(ctx, p)
 	sv.refreshFixedPoints(p)
 	if err := sv.Deps.SaveFishPaint(ctx, p, actor); err != nil {
 		return nil, nil, failed(err)
