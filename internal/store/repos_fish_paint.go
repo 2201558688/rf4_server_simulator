@@ -479,7 +479,7 @@ func (d *DB) TrimGlobalHotspotsToWater(ctx context.Context, loc string, water []
 		}
 		valid := make(map[[2]int]bool, len(water))
 		for _, c := range water {
-			if c.Depth > 0 && (p.Mode != "deep" || float64(c.Depth) >= p.DeepMinM) {
+			if c.Depth > 0 && (p.Mode != "deep" || c.Depth >= p.DeepMinM) {
 				valid[[2]int{c.GX, c.GZ}] = true
 			}
 		}

@@ -555,7 +555,7 @@ func TestHotspotFloorMaxBoostFollowsActivitySource(t *testing.T) {
 	// 前 3 格深度 2、后 7 格深度 5：宽带覆盖 10 格（640 m²），窄带只覆盖 3 格（192 m²）。
 	water := make([]WaterCell, 0, 10)
 	for i := 0; i < 10; i++ {
-		depth := 5
+		depth := 5.0
 		if i < 3 {
 			depth = 2
 		}

@@ -28,6 +28,10 @@ const (
 	FishPaintActivitySourceKey = "fish_paint_activity_source"
 )
 
+// WaterDepthMaxM 是编辑器水域刻度上限（米制，float64 精度到厘米）。
+// 不是 ×100 厘米刻度，也不是真实水深（真源只有图一毫米网格）。
+const WaterDepthMaxM = 255.0
+
 // FishPaint 是一条鱼在某水域的画笔配置。
 // mode: global 全域 / deep 深水 / area 区域涂色。
 // cells 为 8 米细格的 [][3] 元组：{gx, gz, weight}。
@@ -150,12 +154,13 @@ type FishPaintCell struct {
 }
 
 // WaterCell 是画笔页手动标出的一个 8m 水域细格。
-// Kind: river / sea / pond / dead；Depth 0~255 与编辑器 alpha 对应。
+// Kind: river / sea / pond / dead；Depth 是编辑器米制刻度 0~255（float64，精度到厘米），
+// 不是真实水深（真源只有图一毫米网格），也不是 ×100 厘米刻度。
 type WaterCell struct {
-	GX    int    `json:"gx"`
-	GZ    int    `json:"gz"`
-	Kind  string `json:"kind"`
-	Depth int    `json:"depth"`
+	GX    int     `json:"gx"`
+	GZ    int     `json:"gz"`
+	Kind  string  `json:"kind"`
+	Depth float64 `json:"depth"`
 }
 
 // FishActiveZone 是一条鱼在某水域的临时活跃区快照。

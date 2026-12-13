@@ -50,8 +50,8 @@ const WATER_COLOR = Object.fromEntries(WATER.map((w) => [w.key, w.color]));
 // 水域只读化开关：false = 水域视图只读展示（无画笔/橡皮/保存/清空，动作栏只留导入导出）。
 // 恢复编辑时改成 true，函数体均保留，无需重写逻辑。
 const WATER_EDIT_ENABLED = false;
-// 水域渲染：蓝的深浅 = 编辑器刻度（当前 1–255），不再按 kind 分色。
-// PR-4 厘米化时必须与 fish_water_mask.depth ×100 迁移同批把 255 改成 25500，禁止写死 /255。
+// 水域渲染：蓝的深浅 = 编辑器米制刻度（1–255，float64 精度到厘米），不再按 kind 分色。
+// 这是编辑器刻度、不是真实水深（真源只有图一毫米网格）；归一分母固定用常量，禁止写死 /255。
 const WATER_DEPTH_MAX = 255;
 // 水域页固定半透明，保留地图底图可见；鱼群页作为叠加层再压低一档。
 // alpha 与深度无关：深度只决定蓝的深浅，避免透明度和颜色两套刻度互相干扰。
@@ -1393,7 +1393,8 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
         if (S.water.delete(ck)) changed = true;
       } else {
         const prev = S.water.get(ck);
-        const depth = Math.max(1, Math.min(255, Math.round(S.waterDepth)));
+        // 米制浮点刻度，保留厘米精度（两位小数）；不取整成整数米。
+        const depth = Math.max(1, Math.min(WATER_DEPTH_MAX, Math.round(Number(S.waterDepth) * 100) / 100));
         if (!prev || prev.kind !== kind || prev.depth !== depth || prev.band !== S.waterBand) {
           S.water.set(ck, { kind, depth, band: S.waterBand });
           changed = true;

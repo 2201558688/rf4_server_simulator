@@ -252,7 +252,7 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 	if waterErr == nil {
 		for _, c := range water {
 			if c.GX == gx && c.GZ == gz {
-				depth, depthKnown = float64(c.Depth), c.Depth > 0
+				depth, depthKnown = c.Depth, c.Depth > 0
 				break
 			}
 		}

@@ -82,7 +82,7 @@ func activityCellsInScope(p *FishPaint, water func() []WaterCell) []activityCell
 	var out []activityCell
 	addWater := func(inBand func(float64) bool) {
 		for _, c := range water() {
-			d := float64(c.Depth)
+			d := c.Depth
 			if d <= 0 || !inBand(d) {
 				continue
 			}

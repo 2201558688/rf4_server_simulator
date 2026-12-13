@@ -194,7 +194,7 @@ func hotspotSums(p paint.FishPaint, hot map[int64]struct{}, water []paint.WaterC
 			continue
 		}
 		painted = true
-		if p.Mode == "deep" && float64(cell.Depth) < p.DeepMinM {
+		if p.Mode == "deep" && cell.Depth < p.DeepMinM {
 			continue
 		}
 		count++
@@ -319,7 +319,7 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 	if water, e := s.db.ListFishWaterCells(ctx, loc); e == nil {
 		for _, c := range water {
 			if c.GX == gx && c.GZ == gz {
-				depth, depthKnown = float64(c.Depth), c.Depth > 0
+				depth, depthKnown = c.Depth, c.Depth > 0
 				break
 			}
 		}

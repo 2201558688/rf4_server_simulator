@@ -420,7 +420,7 @@ func (sv *Service) defaultLayerDepthFor(ctx context.Context, loc, fishKey string
 	if err != nil {
 		return nil, 0, false
 	}
-	maxDepth := 0
+	maxDepth := 0.0
 	for _, c := range cells {
 		if c.Depth > maxDepth {
 			maxDepth = c.Depth
@@ -429,7 +429,7 @@ func (sv *Service) defaultLayerDepthFor(ctx context.Context, loc, fishKey string
 	if maxDepth <= 0 {
 		return nil, 0, false
 	}
-	maxD := float64(maxDepth)
+	maxD := maxDepth
 	r2 := func(v float64) float64 { return math.Round(v*100) / 100 }
 	lo := r2(math.Max(0.01, math.Min(maxD, minL*maxD)))
 	hi := r2(math.Max(lo+0.01, math.Min(maxD, maxL*maxD)))
@@ -611,7 +611,7 @@ func (sv *Service) validateHotspotWater(ctx context.Context, p *FishPaint) error
 		if cell.Depth > 0 {
 			paintedWater = true
 		}
-		if cell.Depth > 0 && (p.Mode != "deep" || float64(cell.Depth) >= p.DeepMinM) {
+		if cell.Depth > 0 && (p.Mode != "deep" || cell.Depth >= p.DeepMinM) {
 			valid[[2]int{cell.GX, cell.GZ}] = struct{}{}
 		}
 	}
@@ -1089,7 +1089,7 @@ func (sv *Service) ListWater(ctx context.Context, loc string) (map[string]any, e
 	if err != nil {
 		return nil, failed(err)
 	}
-	maxDepth := 0
+	maxDepth := 0.0
 	for _, c := range rows {
 		if c.Depth > maxDepth {
 			maxDepth = c.Depth
@@ -1110,8 +1110,8 @@ func (sv *Service) SaveWater(ctx context.Context, loc string, cells []WaterCell,
 		if c.GX < -FishCellAbsMax || c.GX > FishCellAbsMax || c.GZ < -FishCellAbsMax || c.GZ > FishCellAbsMax {
 			return 0, 0, bad("水域格子坐标超出合理范围（±" + strconv.Itoa(FishCellAbsMax) + "）")
 		}
-		if c.Depth < 0 || c.Depth > 255 {
-			return 0, 0, bad("水深需在 0–255 米之间（对应 alpha 0–255）")
+		if math.IsNaN(c.Depth) || math.IsInf(c.Depth, 0) || c.Depth < 0 || c.Depth > WaterDepthMaxM {
+			return 0, 0, bad("水深需在 0–255 米之间（精度到厘米）")
 		}
 		if !validWaterKinds[c.Kind] {
 			return 0, 0, bad("未知水域类型: " + c.Kind)
