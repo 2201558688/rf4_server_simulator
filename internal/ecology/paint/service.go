@@ -79,6 +79,10 @@ type Deps interface {
 	// 渔获热点预标
 	Hotspots(ctx context.Context, loc string) ([]HotSpotRow, error)
 
+	// MapHalfWidthM 返回该水域地图半宽（米），给固定点半径做上限。
+	// paint 不依赖 fishmaps：由原生侧注入。ok=false（未知地图）时用调用方默认档。
+	MapHalfWidthM(ctx context.Context, loc string) (halfWidthM float64, ok bool)
+
 	// 共享设施
 	TunableGet(ctx context.Context, key string) (string, bool, error)
 	TunableSet(ctx context.Context, key, value, by string) error
@@ -647,6 +651,8 @@ func (sv *Service) SavePaint(ctx context.Context, p *FishPaint, actor string) ([
 	if !exists {
 		return nil, nil, bad("未知鱼种: " + p.FishKey)
 	}
+	// 先按地图半宽夹半径：后续落水检查/预算/封顶都基于半径算面积，必须用夹后口径。
+	sv.clampRadiusToMap(ctx, p)
 	old := sv.findPaint(ctx, p.Loc, p.FishKey)
 	// ActivitySource 是 json:"-"，请求体永远带不来；band 口径下若当 auto 算，
 	// 预算会按涂格、封顶会按 zone_cells，而判鱼只看深度带（第 3 轮 P3-3）。
@@ -1442,6 +1448,7 @@ func (sv *Service) SetFixedPoints(ctx context.Context, loc, fishKey string, poin
 	}
 	// 与 persistHotspotDormancy 同理：预算刚把点标成 Dormant，整行保存前必须
 	// 同步 Active，否则这里会绕过窄写 helper 写出 active:true,dormant:true。
+	sv.clampRadiusToMap(ctx, p)
 	sv.refreshFixedPoints(p)
 	if err := sv.Deps.SaveFishPaint(ctx, p, actor); err != nil {
 		return nil, nil, failed(err)
@@ -1454,6 +1461,31 @@ func (sv *Service) SetFixedPoints(ctx context.Context, loc, fishKey string, poin
 	payload, _ := json.Marshal(map[string]any{"op": "invalidate_fish_paint", "loc": loc})
 	_ = sv.Deps.QueuePush(ctx, string(payload))
 	return p.FixedPoints, slept, nil
+}
+
+// defaultHalfWidthM 是未知地图（Deps 拿不到半宽）时的保守半径上限。
+// 与历史固定上限一致，避免无地图数据时放开到危险尺度。
+const defaultHalfWidthM = 200.0
+
+// clampRadiusToMap 按地图半宽把固定点（自身 + 同科临时点）半径夹到上限。
+// paint 不 import fishmaps：半宽经 Deps.MapHalfWidthM 注入；拿不到时用 defaultHalfWidthM。
+// 只约束半径这一个几何量，不影响热点数量或采样上限（地图可扩展、热点可增长）。
+// 必须在写库前调用：store 读侧 normalize 没有 loc 上下文，只做非负与精度归一。
+func (sv *Service) clampRadiusToMap(ctx context.Context, p *FishPaint) {
+	capM := defaultHalfWidthM
+	if v, ok := sv.Deps.MapHalfWidthM(ctx, p.Loc); ok && v > 0 {
+		capM = v
+	}
+	for i := range p.FixedPoints {
+		if p.FixedPoints[i].Radius > capM {
+			p.FixedPoints[i].Radius = capM
+		}
+	}
+	for i := range p.SharedPoints {
+		if p.SharedPoints[i].Radius > capM {
+			p.SharedPoints[i].Radius = capM
+		}
+	}
 }
 
 // refreshFixedPoints 保存画笔配置前按「热点开关 + 未休眠 + 半径有效」重算 Active。

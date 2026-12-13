@@ -322,7 +322,9 @@ func (d *DB) SaveFishPaint(ctx context.Context, p *FishPaint, who string) error 
 		   enabled=excluded.enabled, updated_ts=excluded.updated_ts, updated_by=excluded.updated_by,
 		   group_name=excluded.group_name, zone_enabled=excluded.zone_enabled,
 		   zone_mode=excluded.zone_mode, zone_points_json=excluded.zone_points_json,
-		   zone_cells_json=excluded.zone_cells_json,
+		   -- PR-3 单独合入的窗口里，导入包可能不带 zone_cells（空串），此时保留库内旧格，
+		   -- 不能把已有热点涂格清空；非空才覆盖。
+		   zone_cells_json=CASE WHEN excluded.zone_cells_json = '' THEN fish_paint.zone_cells_json ELSE excluded.zone_cells_json END,
 		   zone_fixed_points_json=excluded.zone_fixed_points_json,
 		   zone_depth_bands_json=excluded.zone_depth_bands_json,
 		   zone_pref_depth=excluded.zone_pref_depth,

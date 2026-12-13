@@ -255,7 +255,10 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
       // active 是后端读取时按「热点开关 + 未休眠 + 半径有效」现算的只读字段：
       // 存 false 只会让库里的 JSON 看起来像全部休眠，实际状态以服务端现算为准。
       // 所以这里恒写 true，休眠用 dormant、隐藏用 hidden 表达。
-      zone_fixed_points: (cfg.hotspots || []).map((p) => ({ x: round1(p.wx), z: round1(p.wz), px: round1(p.px || 0), pz: round1(p.pz || 0), gx: Math.floor(p.wx / CELL), gz: Math.floor(p.wz / CELL), radius: p.radius || 0, shape: p.shape || '', active: true, source: p.source || 'manual', hidden: !!p.hidden, dormant: !!p.dormant })) };
+      // shape 空值按钓法补齐：路亚鱼的空形状点在新建时半径已按方块口径算，
+      // 若落库仍为空，后端 HotspotHit/HotspotArea 会按圆判，出现「画方块、判圆」错配。
+      // 后端不会按钓法推断空 shape（见 paint/area.go），必须由这个写入口显式解析。
+      zone_fixed_points: (cfg.hotspots || []).map((p) => ({ x: round1(p.wx), z: round1(p.wz), px: round1(p.px || 0), pz: round1(p.pz || 0), gx: Math.floor(p.wx / CELL), gz: Math.floor(p.wz / CELL), radius: p.radius || 0, shape: p.shape || (isLureFish(key) ? 'lure' : ''), active: true, source: p.source || 'manual', hidden: !!p.hidden, dormant: !!p.dormant })) };
   }
   // 后端按「热点面积×倍率 > 活动区面积×基础权重」自动休眠后，把结果同步进
   // 本地 cfg/编辑态并明确提示，否则下次保存会把
@@ -614,6 +617,10 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     // 点在集合外框里（两个落饵点之间也算）→ 整组一起拖
     return groupHitAt(px, py);
   }
+  // 采样上限只保护「算面积」这一步，不限制热点半径或数量：地图还会扩展，
+  // 热点可以持续增长。包围盒格数超上限时退化为逐点求和（高估重叠、O(n) 与跨度无关），
+  // 与后端 paint.ActiveHotspotArea 的 maxUnionSampleCells 同口径。
+  const HOTSPOT_UNION_MAX_CELLS = 4_000_000;
   // 热点并集面积（与判鱼同口径）：路亚方块 4r²、其余圆 πr²，0.5 m 采样去重，
   // 只给「激活前会不会超额」做判断，绘制仍按各自形状画。
   function hotspotUnionArea(points) {
@@ -629,6 +636,12 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
       minZ = Math.min(minZ, p.wz - p.radius); maxZ = Math.max(maxZ, p.wz + p.radius);
     }
     const step = 0.5;
+    // 只保护采样成本，不拦半径/数量；超限走逐点求和（重叠算多次，代价与跨度无关）。
+    if ((maxX - minX) * (maxZ - minZ) / (step * step) > HOTSPOT_UNION_MAX_CELLS) {
+      let sum = 0;
+      for (const p of live) sum += p.shape === 'lure' ? 4 * p.radius * p.radius : Math.PI * p.radius * p.radius;
+      return sum;
+    }
     let hits = 0;
     for (let x = minX + step / 2; x < maxX; x += step) {
       for (let z = minZ + step / 2; z < maxZ; z += step) {
@@ -3000,8 +3013,13 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
     // 否则前端画点和保存都会把 0 漂成 (gx+0.5)*CELL。只有字段确实缺失/非数才回退。
     const axis = (v, g) => (v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v)))
       ? Number(v) : (Number(g) + 0.5) * CELL;
-    const readHotspot = (f) => ({ wx: axis(f.x, f.gx), wz: axis(f.z, f.gz),
-      px: Number(f.px) || 0, pz: Number(f.pz) || 0, radius: Number(f.radius) || 0, shape: f.shape || '',
+    // 空 shape 是历史数据/老导出包的常态（路亚点半径按方块口径算、shape 却留空）。
+    // 必须在读入口一次性按钓法补全：面积预览在保存前就按 shape 算（方块 4r² vs 圆 πr²），
+    // 只补保存路径会让预览差 21.5%，且三处消费点各判一次迟早漏。这里补全后，
+    // 面积/预算/绘制/保存全程都用同一份带 shape 的点。显式写了 lure/round 的尊重用户原值。
+    const readHotspot = (f, fishKey) => ({ wx: axis(f.x, f.gx), wz: axis(f.z, f.gz),
+      px: Number(f.px) || 0, pz: Number(f.pz) || 0, radius: Number(f.radius) || 0,
+      shape: f.shape || (isLureFish(fishKey) ? 'lure' : ''),
       active: f.active !== false, hidden: !!f.hidden, dormant: !!f.dormant, source: f.source || 'manual',
       shared: f.source === 'group_shared' });
     for (const p of (data.rows || [])) {
@@ -3012,9 +3030,9 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
         // 编辑都会把全库鱼全量回写——只改几条鱼却批量固化浅水档就是这么来的。
         touched: false, persisted: true,
         group: p.group || '', zoneEnabled, depthBands, prefDepth: Number(p.zone_pref_depth) || 0,
-        hotspots: Array.isArray(p.zone_fixed_points) ? p.zone_fixed_points.map(readHotspot) : [],
+        hotspots: Array.isArray(p.zone_fixed_points) ? p.zone_fixed_points.map((f) => readHotspot(f, p.fish_key)) : [],
         // 同科临时热点：按正常热点参与面积/预算/折算，移出同科由后端自动清空。
-        sharedHotspots: Array.isArray(p.zone_shared_points) ? p.zone_shared_points.map(readHotspot) : [] });
+        sharedHotspots: Array.isArray(p.zone_shared_points) ? p.zone_shared_points.map((f) => readHotspot(f, p.fish_key)) : [] });
     }
     if (S.active && !S.cfg.has(S.active)) { /* 仍可编辑新鱼 */ }
   }
@@ -3026,8 +3044,10 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
   // 本地图数据，不能让兜底值参与（否则加载期就会被写成错误的浅水档）。
   await loadWater();
   await loadHabitLayers();
-  await reload();
+  // 钓法真源先于配置加载：readHotspot 读入口要按钓法补空 shape，
+  // spotMethod/lureMain 未就绪会退化成食性兜底，导致面积预览口径错。
   await loadHotspots();
+  await reload();
   drawPaint();
   // 首屏的列表与画布是在数据回来之前画的：鱼列表会全部显示「未配置」、画布也不会补画。
   // 数据到位后再刷一遍，否则打开编辑器看起来像这张图没有任何数据。

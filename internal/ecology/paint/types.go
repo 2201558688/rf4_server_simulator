@@ -196,7 +196,8 @@ const (
 	MaxCells = 20000
 	// MaxHotspots 防误粘贴/恶意请求打满单连接库：与格子数上限同族，
 	// 只约束一次写入的固定点数量，不影响人工在宿主半径内逐个输入。
-	MaxHotspots = 2000
+	// 999 是审核收紧后的口径（原 2000）：三处引用（handler/service/Validate）同判自动生效。
+	MaxHotspots = 999
 	// PaintWeightCap 是画笔页基础权重输入框与格子权重的统一上限（2026-12-02 拍板）。
 	// 仍保留 AbsMaxWeight 作为结构体反序列化的粗安全网，业务写入以本上限为准。
 	PaintWeightCap = 199
@@ -441,9 +442,9 @@ func (p *FishPaint) NormalizeFixedPoints() {
 		if fp.Radius < 0 {
 			fp.Radius = 0
 		}
-		if fp.Radius > 200 {
-			fp.Radius = 200
-		}
+		// 半径上限按地图半宽在 Service 写入链注入（Deps.MapHalfWidthM）；
+		// store 读/写侧没有 loc 上下文，只做非负与精度归一，不再硬夹固定米数
+		// （大图 ladoga_02 半宽 1500、海图 2695，固定 200 会误夹合法热点）。
 		fp.Radius = roundCoord(fp.Radius)
 		out = append(out, fp)
 	}
@@ -563,9 +564,8 @@ func (p *FishPaint) NormalizeSharedPoints() {
 		if fp.Radius < 0 {
 			fp.Radius = 0
 		}
-		if fp.Radius > 200 {
-			fp.Radius = 200
-		}
+		// 半径上限同 NormalizeFixedPoints：按地图半宽在 Service 写入链注入，
+		// 这里只做非负与精度归一，不硬夹固定米数。
 		fp.Radius = roundCoord(fp.Radius)
 		if fp.Shape != "lure" && fp.Shape != "round" {
 			fp.Shape = ""
