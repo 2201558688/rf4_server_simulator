@@ -86,6 +86,28 @@ func TestReplaceFishPaintLocKeepsInvisibleCols(t *testing.T) {
 	assertLegacyColsKept(t, got[0])
 }
 
+// TestDropOldPaintColumnsNormalizesDeepMode 锁定 P3 旧库升级防御：
+// 00116 删列后 Validate 只接受 global/area，历史库的 mode='deep' 行必须
+// 在迁移里归一到 global，否则该行永久无法保存。实测现网 deep=0。
+func TestDropOldPaintColumnsNormalizesDeepMode(t *testing.T) {
+	db := openCatchHistoryDBAtVersion(t, 114)
+	if _, err := db.SQL.Exec(`
+		INSERT INTO fish_paint(loc,fish_key,mode,weight,color,enabled,updated_ts,updated_by,group_name,zone_enabled)
+		VALUES('lake','deepfish','deep',40,'#fff',1,0,'seed','',1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	var mode string
+	if err := db.SQL.QueryRow(`SELECT mode FROM fish_paint WHERE fish_key='deepfish'`).Scan(&mode); err != nil {
+		t.Fatal(err)
+	}
+	if mode != "global" {
+		t.Fatalf("deep 存量行未归一到 global: %s", mode)
+	}
+}
+
 func TestDropOldPaintColumnsMigration(t *testing.T) {
 	db, ctx := openLegacyCompatDB(t, "legacy-columns.db")
 	for _, col := range []string{"cells_json", "zone_cells_json", "zone_mode", "zone_points_json", "deep_min_m"} {

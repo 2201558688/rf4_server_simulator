@@ -199,44 +199,27 @@ func (sv *Service) checkBoostFloorOnActivate(ctx context.Context, loc, fishKey s
 }
 
 // hotspotFloorMaxBoost 在一条鱼当前画笔配置下，算出保证非热点格折算后权重
-// 不低于 1 的最大倍率。热点一律按固定点几何判定（EffectiveHotspots + HotspotHit），
-// 分母走 activityCellsInScope，与休眠预算共用同一集合。
+// 不低于 1 的最大倍率。与判鱼 hotspotActivityOf、前端 hotspotFloorInfo 三处同口径：
+// 热点面积走 ActiveHotspotArea（0.5 m 并集采样），活动区走 FishActivityArea，
+// 权重各乘 p.Weight，minCold 也等于 p.Weight（所有格权重相同）。
+// 不用格心命中 HotspotHit 逐格累加——那是离散计数，与判鱼/前端的面积口径分叉，
+// 同一配置会算出两个上限（审核 P2-3）。
 // 没有有效热点、没有冷格或读不到水纹时返回 0（无约束，不做静默夹取）。
 func (sv *Service) hotspotFloorMaxBoost(ctx context.Context, loc string, p *FishPaint) float64 {
 	if p == nil || !p.ZoneEnabled {
 		return 0
 	}
-	hotspots := p.EffectiveHotspots()
-	if len(hotspots) == 0 {
+	hot := ActiveHotspotArea(p.EffectiveHotspots())
+	if hot <= 0 {
 		return 0
 	}
-	scope := activityCellsInScope(p, func() []WaterCell {
-		water, _ := sv.Deps.ListFishWaterCells(ctx, loc)
-		return water
-	})
-	var total, hotSum, minCold float64
-	for _, c := range scope {
-		wx, wz := (float64(c.GX)+0.5)*CellM, (float64(c.GZ)+0.5)*CellM
-		hit := false
-		for _, hs := range hotspots {
-			if HotspotHit(hs, wx, wz) {
-				hit = true
-				break
-			}
-		}
-		if hit {
-			hotSum += c.Weight
-		} else {
-			if minCold <= 0 || c.Weight < minCold {
-				minCold = c.Weight
-			}
-		}
-		total += c.Weight
-	}
-	if minCold <= 0 || hotSum <= 0 || total <= hotSum {
+	water, _ := sv.Deps.ListFishWaterCells(ctx, loc)
+	act := FishActivityArea(p, water)
+	if act <= 0 || act <= hot {
 		return 0
 	}
-	return baitfirst.ClusterMaxBoost(total, hotSum, minCold)
+	w := float64(p.Weight)
+	return baitfirst.ClusterMaxBoost(w*act, w*hot, w)
 }
 
 // findPaint 取该鱼已落库的配置（用于判断热点格是否有新增）。
@@ -298,8 +281,8 @@ func normalizeHotspotDormancy(p *FishPaint, water []WaterCell, boost float64) []
 	if p == nil || !p.ZoneEnabled {
 		return nil
 	}
-	// 分母与冷格封顶共用 activityCellsInScope（复审 P4-1）：auto 涂格优先、
-	// 涂格空回落深度带、band 只看深度带、deep 用逐鱼 deep_min_m、global 全图水域。
+	// 分母与冷格封顶共用 activityCellsInScope（复审 P4-1）：global 全图水域、
+	// area 只看深度带；旧涂格、auto/band 兼容与 deep/DeepMinM 已随旧模型删除。
 	actArea := FishActivityArea(p, water)
 	if actArea <= 0 {
 		return nil
@@ -629,17 +612,20 @@ func (sv *Service) SavePaint(ctx context.Context, p *FishPaint, actor string) ([
 		warnings = append(warnings, saveWarn("warn", "水纹读取失败，热点休眠预算未执行: %v", cellsErr))
 		sv.Deps.Warn("水纹读取失败", "loc", p.Loc, "err", cellsErr)
 	}
-	// 水深活动带：老配置空值不能当成「清空」把它抹掉；新增鱼按本图活跃水层换算补一份。
-	// 由此偏爱水深传 0 会被库内旧值顶回，当前无法显式清零，只允许正数覆盖。
-	if len(p.DepthBands) == 0 || p.PrefDepth <= 0 {
+	// 水深活动带 / 偏爱水深：老前端不携带这两个键时，空值按「未配置」继承旧行
+	// （保护历史数据）；整行保存显式带键时（UnmarshalJSON 置 Provided），
+	// 空数组/0 就是清空意图，不再被旧值顶回——与 fixed/shared 四列同口径。
+	needBands := !p.DepthBandsProvided && len(p.DepthBands) == 0
+	needPref := !p.PrefDepthProvided && p.PrefDepth <= 0
+	if needBands || needPref {
 		if old != nil {
-			if len(p.DepthBands) == 0 {
+			if needBands {
 				p.DepthBands = old.DepthBands
 			}
-			if p.PrefDepth <= 0 {
+			if needPref {
 				p.PrefDepth = old.PrefDepth
 			}
-		} else if len(p.DepthBands) == 0 && p.PrefDepth <= 0 {
+		} else if needBands && needPref {
 			if bands, pref, ok := sv.defaultLayerDepthFor(ctx, p.Loc, p.FishKey); ok {
 				p.DepthBands = bands
 				p.PrefDepth = pref
@@ -821,8 +807,12 @@ func (sv *Service) SetBoost(ctx context.Context, loc, fishKey string, boost floa
 	}
 	_ = sv.Deps.Audit(ctx, actor, "fish_hotspot_boost", loc,
 		"fish="+fishKey+" boost="+strconv.FormatFloat(boost, 'f', 2, 64))
-	// 只丢倍率缓存，不触发重掷：热点区恒按手涂格生效。
-	_ = sv.Deps.QueuePush(ctx, `{"op":"invalidate_fish_active_zones"}`)
+	// 与 SetBoostBase / SetRarity 同口径：推 invalidate_fish_paint 让 gameserver
+	// 同时清 fishPaintCache 与 fishBoostCache，倍率改动即时生效。
+	// 旧 op invalidate_fish_active_zones 已随旧活跃区重掷链删除，mailbox 落到
+	// default 只打「未知管理指令」，不会清倍率缓存（审核 P2-2）。
+	payload, _ := json.Marshal(map[string]any{"op": "invalidate_fish_paint", "loc": loc})
+	_ = sv.Deps.QueuePush(ctx, string(payload))
 	return nil
 }
 
@@ -1148,6 +1138,8 @@ func (sv *Service) SetFixedPoints(ctx context.Context, loc, fishKey string, poin
 	p.FixedPointsProvided = true
 	p.NormalizeFixedPoints()
 	var slept []SleptPoint
+	// 先按地图半宽夹半径：预算与封顶都按半径算面积，必须用夹后口径（与 SavePaint 同序）。
+	sv.clampRadiusToMap(ctx, p)
 	// 一次取全图水纹：本鱼预算归一与同科重算共用，避免成员循环里重复扫描。
 	cells, _ := sv.Deps.ListFishWaterCells(ctx, p.Loc)
 	if len(cells) > 0 {
@@ -1159,7 +1151,6 @@ func (sv *Service) SetFixedPoints(ctx context.Context, loc, fishKey string, poin
 	}
 	// 与 persistHotspotDormancy 同理：预算刚把点标成 Dormant，整行保存前必须
 	// 同步 Active，否则这里会绕过窄写 helper 写出 active:true,dormant:true。
-	sv.clampRadiusToMap(ctx, p)
 	sv.refreshFixedPoints(p)
 	if err := sv.Deps.SaveFishPaint(ctx, p, actor); err != nil {
 		return nil, nil, failed(err)

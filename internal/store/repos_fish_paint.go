@@ -151,14 +151,15 @@ func (d *DB) ListAllFishPaint(ctx context.Context) ([]FishPaint, error) {
 }
 
 // reconcileInvisibleCols 回填老前端看不见的列（固定点/共享点/偏爱水深/深度带）。
-// 单条保存是 upsert、旧行还在，直接在库里按「本次为空才回填」取旧值；与整图导入
-// ReplaceFishPaintLoc 的回填口径完全相同，避免两条写入路径规则漂移。
-// 回填后调用方会统一归一，库里历史上缺 x/z 的旧点因此能被 NormalizeFixedPoints
-// 回推成合法坐标，ValidateFixedPoints 不会误伤现网数据。
+// 单条保存是 upsert、旧行还在，直接在库里按「本次没携带且为空才回填」取旧值；
+// 与整图导入 ReplaceFishPaintLoc 的回填口径完全相同，避免两条写入路径规则漂移——
+// 两处都读四个 Provided 标记（见 FishPaint.UnmarshalJSON），只补其一会让「A 服删空
+// →导出→导入 B 服」被 B 服旧值顶回。回填后调用方会统一归一，库里历史上缺 x/z 的
+// 旧点因此能被 NormalizeFixedPoints 回推成合法坐标，ValidateFixedPoints 不会误伤现网数据。
 //
-// FixedPointsProvided=true 表示调用方（只存热点几何的 SetFixedPoints）显式提供了
-// 固定点字段，哪怕传空数组也是「清空」意图：此时不再用库内旧点/旧共享点回填，
-// 否则空数组永远被顶回旧值。普通整行保存没有这个标记，仍走回填保护老前端数据。
+// 四个 Provided 标记表示本次请求显式携带了该列（含空数组/0）：空值是清空意图，
+// 不再用库内旧值回填；老前端不带这些键时标记保持 false，走回填保护历史数据。
+// SetFixedPoints 手动置位，整行保存由 FishPaint.UnmarshalJSON 按 key 出现置位。
 func (d *DB) reconcileInvisibleCols(ctx context.Context, p *FishPaint) {
 	var fixed, bands, shared string
 	var pref float64
@@ -172,13 +173,13 @@ func (d *DB) reconcileInvisibleCols(ctx context.Context, p *FishPaint) {
 	if !p.FixedPointsProvided && len(p.FixedPoints) == 0 && fixed != "" && fixed != "[]" {
 		_ = json.Unmarshal([]byte(fixed), &p.FixedPoints)
 	}
-	if len(p.DepthBands) == 0 && bands != "" && bands != "[]" {
+	if !p.DepthBandsProvided && len(p.DepthBands) == 0 && bands != "" && bands != "[]" {
 		_ = json.Unmarshal([]byte(bands), &p.DepthBands)
 	}
-	if !p.FixedPointsProvided && len(p.SharedPoints) == 0 && shared != "" && shared != "[]" {
+	if !p.SharedPointsProvided && len(p.SharedPoints) == 0 && shared != "" && shared != "[]" {
 		_ = json.Unmarshal([]byte(shared), &p.SharedPoints)
 	}
-	if p.PrefDepth == 0 && pref != 0 {
+	if !p.PrefDepthProvided && p.PrefDepth == 0 && pref != 0 {
 		p.PrefDepth = pref
 	}
 }
@@ -234,7 +235,9 @@ func (d *DB) ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPai
 		p := &rows[i]
 		p.Loc = loc
 		// 老导出包不带深度带：Validate 之前先从旧行回填，否则区域鱼会被判为无活动区。
-		if len(p.DepthBands) == 0 {
+		// 但显式带 [] 的新包是「删空深度带」意图（Provided=true），不能被旧值顶回；
+		// 否则与下面的四列回填、单条 SaveFishPaint 三处口径漂移。
+		if !p.DepthBandsProvided && len(p.DepthBands) == 0 {
 			var bands string
 			if err := d.SQL.QueryRowContext(ctx,
 				`SELECT COALESCE(zone_depth_bands_json,'[]') FROM fish_paint WHERE loc=? AND fish_key=?`,
@@ -246,7 +249,7 @@ func (d *DB) ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPai
 		p.NormalizeFixedPoints()
 		p.NormalizeSharedPoints()
 		p.NormalizePrefDepth()
-		// 深度带为空时复用库内旧值，避免老导出包把已配置的带抹掉。
+		// 深度带为空时复用库内旧值（仅限本次没携带该键），避免老导出包把已配置的带抹掉。
 		if err := p.Validate(); err != nil {
 			return err
 		}
@@ -306,16 +309,20 @@ func (d *DB) ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPai
 		fixed, bands, shared := p.FixedPointsJSON(), p.DepthBandsJSON(), p.SharedPointsJSON()
 		pref := p.PrefDepth
 		if e, ok := old[p.FishKey]; ok {
-			if fixed == "[]" {
+			// 与 reconcileInvisibleCols 同一口径：只有「本次没携带该列」（老包/老前端
+			// 不带键、Provided=false）才回填库内旧值。整图包经 JSON decode 时
+			// FishPaint.UnmarshalJSON 按 key 出现与否置位，显式 []/0 是清空意图，
+			// 不能被目标库旧值顶回。去掉四个字段的 omitempty 后新导出包恒带键。
+			if !p.FixedPointsProvided && fixed == "[]" {
 				fixed = e.fixed
 			}
-			if bands == "[]" {
+			if !p.DepthBandsProvided && bands == "[]" {
 				bands = e.bands
 			}
-			if pref == 0 {
+			if !p.PrefDepthProvided && pref == 0 {
 				pref = e.pref
 			}
-			if shared == "[]" {
+			if !p.SharedPointsProvided && shared == "[]" {
 				shared = e.shared
 			}
 		}

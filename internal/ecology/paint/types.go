@@ -34,19 +34,50 @@ type FishPaint struct {
 	Group       string  `json:"group"`        // 同组鱼共享临时热点；空=独立
 	ZoneEnabled bool    `json:"zone_enabled"` // 每条鱼热点区总开关；关掉后不参与聚团
 
+	// 四个隐形列不带 omitempty：导出整图时即使为空也必须写出 []/0，让导入侧
+	// UnmarshalJSON 能按「键出现与否」区分「明确清空」与「老包没有这列」。
+	// 老包（v1）无这些键 → Provided=false → 回填旧值保护历史数据；新包有键
+	// （含空数组/0）→ Provided=true → 尊重包的清空意图。见 UnmarshalJSON。
 	// FixedPoints 是这条鱼自己的热点几何：圆心 X/Z、半径 Radius、形状 Shape 与休眠 Dormant。
-	FixedPoints []FixedPoint `json:"zone_fixed_points,omitempty"`
+	FixedPoints []FixedPoint `json:"zone_fixed_points"`
 	// SharedPoints 是同科其它鱼同步过来的临时热点；水深带/权重/自身几何不跨鱼复制。
-	SharedPoints []FixedPoint `json:"zone_shared_points,omitempty"`
+	SharedPoints []FixedPoint `json:"zone_shared_points"`
 	// DepthBands 是这条鱼适合的水深区间 [[min,max],...]（米，闭区间，可多段）。
-	DepthBands [][2]float64 `json:"zone_depth_bands,omitempty"`
+	DepthBands [][2]float64 `json:"zone_depth_bands"`
 	// PrefDepth 是这条鱼在这张图上的最爱水深（米）；0 = 未设置。
-	PrefDepth float64 `json:"zone_pref_depth,omitempty"`
+	PrefDepth float64 `json:"zone_pref_depth"`
 
-	// FixedPointsProvided 标记本次请求显式提供了固定点字段（即使为空数组），
-	// json:"-" 不序列化。SetFixedPoints 置 true 后，store 不再用库内旧点回填，
-	// 空数组才能真正清空；普通整行保存保持 false 走回填保护。
-	FixedPointsProvided bool `json:"-"`
+	// 四个 Provided 标记本次请求是否显式携带了对应字段（即使为空数组/0）。
+	// json:"-" 不序列化。见 FishPaint.UnmarshalJSON：整行保存 decode 时按 key
+	// 出现与否置位；store 的 reconcileInvisibleCols 只回填「未携带」的列，
+	// 显式空数组/0 就是清空意图，不被库内旧值顶回。老前端不带 key 时保持
+	// false 走回填保护历史数据。一次覆盖四列，避免下一轮冒出深度带回填第四条。
+	FixedPointsProvided  bool `json:"-"`
+	SharedPointsProvided bool `json:"-"`
+	DepthBandsProvided   bool `json:"-"`
+	PrefDepthProvided    bool `json:"-"`
+}
+
+// UnmarshalJSON 在常规解析之外记录四个「隐形列」是否出现在本请求的 JSON 里。
+// 空数组/0 是合法的清空意图，不能因为 len==0 被 store 回填；老前端不带这些
+// 键时仍要回填保护（见 reconcileInvisibleCols）。alias 类型避免递归；
+// FixedPoint 自身的 UnmarshalJSON 仍会正常调用。
+func (p *FishPaint) UnmarshalJSON(data []byte) error {
+	type plain FishPaint
+	var out plain
+	if err := json.Unmarshal(data, &out); err != nil {
+		return err
+	}
+	*p = FishPaint(out)
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	_, p.FixedPointsProvided = fields["zone_fixed_points"]
+	_, p.SharedPointsProvided = fields["zone_shared_points"]
+	_, p.DepthBandsProvided = fields["zone_depth_bands"]
+	_, p.PrefDepthProvided = fields["zone_pref_depth"]
+	return nil
 }
 
 // FixedPoint 是一个固定点（热点区的代表落点），同时承载热点几何。

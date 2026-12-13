@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"rf4server/internal/ecology/baitfirst"
 )
 
 // testDeps 是 paint.Service 的最小内存实现，供服务层规则测试使用。
@@ -150,8 +152,20 @@ func (d *testDeps) Audit(_ context.Context, _, action, _, detail string) error {
 func (d *testDeps) Warn(string, ...any)        {}
 func (d *testDeps) Actor(*http.Request) string { return "test" }
 
-// floorDeps 构造固定点封顶场景：area 鱼 10 格水域权重各 10，3 个半径 1 米
-// 热点各覆盖 1 格 → ClusterMaxBoost(100,30,10) = 3.1。
+// floorCapArea 是 floorDeps 场景按面积口径（与判鱼/前端同源）的封顶值：
+// act=10 格×64 m²、hot=三个 r=1 点的并集采样面积、w=10 → ClusterMaxBoost(w*act, w*hot, w)。
+// 用与实现同一个 ActiveHotspotArea 几何函数取面积，避免手写 πr² 与 0.5 m 采样口径不符；
+// 旧格心口径的 3.1 已废弃（审核 P2-3）。
+var floorCapArea = func() float64 {
+	p := &FishPaint{Weight: 10, FixedPoints: []FixedPoint{
+		{X: 4, Z: 4, Radius: 1, Shape: "round", Active: true},
+		{X: 12, Z: 4, Radius: 1, Shape: "round", Active: true},
+		{X: 20, Z: 4, Radius: 1, Shape: "round", Active: true},
+	}}
+	return baitfirst.ClusterMaxBoost(10*(10*CellArea), 10*ActiveHotspotArea(p.EffectiveHotspots()), 10)
+}()
+
+// floorDeps 构造固定点封顶场景：area 鱼 10 格水域权重各 10，3 个半径 1 米热点。
 func floorDeps(preview float64, cur float64) *testDeps {
 	water := make([]WaterCell, 0, 10)
 	for i := 0; i < 10; i++ {
@@ -166,14 +180,14 @@ func floorDeps(preview float64, cur float64) *testDeps {
 	return &testDeps{paintRows: []FishPaint{p}, water: water, previewBoost: preview, curBoost: cur}
 }
 
-// TestHotspotFloorMaxBoostUsesFixedPoints 封顶口径：分母来自深度带覆盖的水域格，
-// 热点格由固定点几何命中；没有冷格或没有热点时不夹取（返回 0）。
+// TestHotspotFloorMaxBoostUsesFixedPoints 封顶口径：与判鱼/前端同为面积口径，
+// 分母取深度带覆盖水域面积，热点取固定点几何并集面积；无冷格/无热点时不夹取。
 func TestHotspotFloorMaxBoostUsesFixedPoints(t *testing.T) {
 	ctx := context.Background()
 	d := floorDeps(0, 0)
 	p := &d.paintRows[0]
-	if got := NewService(d).hotspotFloorMaxBoost(ctx, "loc", p); math.Abs(got-3.1) > 1e-9 {
-		t.Fatalf("固定点封顶应为 3.1，实得 %v", got)
+	if got := NewService(d).hotspotFloorMaxBoost(ctx, "loc", p); math.Abs(got-floorCapArea) > 1e-9 {
+		t.Fatalf("面积口径封顶应为 %v，实得 %v", floorCapArea, got)
 	}
 	narrow := *p
 	narrow.DepthBands = [][2]float64{{0, 6}}
@@ -188,8 +202,10 @@ func TestHotspotFloorMaxBoostUsesFixedPoints(t *testing.T) {
 	noBand := *p
 	noBand.DepthBands = nil
 	d.waterCalls = 0
-	if got := NewService(d).hotspotFloorMaxBoost(ctx, "loc", &noBand); got != 0 || d.waterCalls != 0 {
-		t.Fatalf("空带应跳过水纹查询: cap=%v calls=%d", got, d.waterCalls)
+	// 面积口径与判鱼 hotspotActivityOf 同构：先取 water 再算活动区；
+	// area 空带 → FishActivityArea=0 → cap=0（不夹取）。查一次水纹属预期。
+	if got := NewService(d).hotspotFloorMaxBoost(ctx, "loc", &noBand); got != 0 || d.waterCalls != 1 {
+		t.Fatalf("空带应返回 0 且取一次水纹: cap=%v calls=%d", got, d.waterCalls)
 	}
 }
 
@@ -289,14 +305,13 @@ func TestSavePaintWaterCellsFailureWarns(t *testing.T) {
 	}
 }
 
-// floorDeps 构造一个涂格态封顶场景：area 鱼 10 格权重各 10，3 格热点，
-// hotspotFloorMaxBoost = ClusterMaxBoost(100,30,10) = 3.1。
-// cur=3.75 表示"当前已超限"的历史态，用来验证三入口的降档放行口径。
+// TestSetBoostFloorAllowsDowngrade：cur 已超限的历史态，三入口降档（target 仍高于
+// cap 但低于 cur）应放行；cap 按面积口径动态计算，避免写死数值随公式漂移。
 
 func TestSetBoostFloorAllowsDowngrade(t *testing.T) {
-	const cap = 3.1 // ClusterMaxBoost(100,30,10)
-	// cur=3.75（>cap）已超限；target=3.5（>cap 但 <cur）→ 三入口都应放行。
-	const cur, downgrade = 3.75, 3.5
+	cap := floorCapArea
+	// cur 高于 cap；downgrade 仍高于 cap 但低于 cur → 三入口都应放行。
+	cur, downgrade := cap+2, cap+1
 	if !(downgrade > cap+0.005 && downgrade < cur+0.005) {
 		t.Fatalf("测试数据无效：cap=%v cur=%v downgrade=%v", cap, cur, downgrade)
 	}
@@ -325,13 +340,21 @@ func TestSetBoostFloorAllowsDowngrade(t *testing.T) {
 	if d3.setRarityCalls != 1 {
 		t.Fatalf("SetRarity 降档未落库，calls=%d", d3.setRarityCalls)
 	}
+	// 审核 P2-2：三个倍率入口必须推同一个 op，SetBoost 不再推已删除的
+	// invalidate_fish_active_zones（mailbox 不认，倍率缓存不会清）。
+	for i, d := range []*testDeps{d1, d2, d3} {
+		if len(d.queues) != 1 || !strings.Contains(d.queues[0], `"op":"invalidate_fish_paint"`) || !strings.Contains(d.queues[0], "loc") {
+			t.Fatalf("入口 %d 失效指令错误: %+v", i, d.queues)
+		}
+	}
 }
 
 // TestSetBoostFloorBlocksUpgrade 是上条的对照：target 同时高于封顶与当前值时，
 // 三入口都必须拦下，确认共用护栏没有把保护力一起放宽。
 
 func TestSetBoostFloorBlocksUpgrade(t *testing.T) {
-	const cur, upgrade = 3.0, 5.0 // cur 合法（<cap 3.1）；target > cap 且 > cur
+	// cur 合法（<cap）；target 同时高于 cap 与 cur → 三入口都应拦下。
+	cur, upgrade := floorCapArea-1, floorCapArea+2
 	ctx := context.Background()
 	cases := []struct {
 		name string
@@ -591,8 +614,8 @@ func TestSetZoneEnabledAppliesBudgetAndFloor(t *testing.T) {
 		t.Fatalf("启用后休眠点落库必须 active=false: %+v", d1.fixedPointWrites[0])
 	}
 
-	// 2) 超封顶：涂格态 cap=3.1，当前倍率 3.75 已超限 → 启用被拒，且 zone_enabled 未被写。
-	d2 := floorDeps(0, 3.75)
+	// 2) 超封顶：面积口径 cap=floorCapArea，当前倍率已超限 → 启用被拒，且 zone_enabled 未被写。
+	d2 := floorDeps(0, floorCapArea+2)
 	d2.paintRows[0].ZoneEnabled = false
 	slept2, err := NewService(d2).SetZoneEnabled(ctx, "loc", "fish", true, "test")
 	if err == nil || !strings.Contains(err.Error(), "热点倍率上限") {

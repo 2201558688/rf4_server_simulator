@@ -9,6 +9,11 @@ ALTER TABLE fish_paint DROP COLUMN zone_mode;
 ALTER TABLE fish_paint DROP COLUMN zone_points_json;
 ALTER TABLE fish_paint DROP COLUMN deep_min_m;
 
+-- 旧 deep 模式随 DeepMinM 一起删除；Validate 现只接受 global/area，
+-- 历史库若残留 mode='deep' 的行，归一到 global 以免永久无法保存。
+-- 实测现网四份库 deep=0，此 UPDATE 是旧库升级防御，不改任何米制数值。
+UPDATE fish_paint SET mode='global' WHERE mode='deep';
+
 -- 旧活跃区/涂格口径 tunable 全族清零，保留 fish_active_zone_enabled 总开关。
 DELETE FROM tunables WHERE key IN (
     'fish_active_zone_boost',
