@@ -1081,13 +1081,21 @@ func (sv *Service) ClearPaint(ctx context.Context, loc, actor string) error {
 	return nil
 }
 
-// ListWater 返回该水域标记与 span。
+// ListWater 返回该水域标记、span 与该图最深水深。
+// max_depth 取「库里已落库的水域格」的最大值：编辑器深度计的底端刻度就该是这张图
+// 自己的最深处，而不是所有地图共用一个常量，也不能被尚未保存的涂抹带偏。
 func (sv *Service) ListWater(ctx context.Context, loc string) (map[string]any, error) {
 	rows, err := sv.Deps.ListFishWaterCells(ctx, loc)
 	if err != nil {
 		return nil, failed(err)
 	}
-	return map[string]any{"rows": rows, "span": sv.ActiveZoneSpan(ctx)}, nil
+	maxDepth := 0
+	for _, c := range rows {
+		if c.Depth > maxDepth {
+			maxDepth = c.Depth
+		}
+	}
+	return map[string]any{"rows": rows, "span": sv.ActiveZoneSpan(ctx), "max_depth": maxDepth}, nil
 }
 
 // validWaterKinds 是四种合法水域类型。
