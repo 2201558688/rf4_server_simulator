@@ -8,7 +8,7 @@ import (
 
 // TestSaveFishPaintEmptyZoneCellsKeepsLegacy 锁定审核 P1-1：
 // PR-3 单独合入窗口里导入包可能不带 zone_cells（空串），upsert 必须保留库内旧格，
-// 不能因 excluded.zone_cells_json='' 把已有热点涂格清空。
+// 不能因 excluded.zone_cells_json=” 把已有热点涂格清空。
 func TestSaveFishPaintEmptyZoneCellsKeepsLegacy(t *testing.T) {
 	db, err := Open(filepath.Join(t.TempDir(), "zone-cells-upsert.db"))
 	if err != nil {
