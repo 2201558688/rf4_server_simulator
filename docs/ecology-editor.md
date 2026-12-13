@@ -58,6 +58,34 @@
 水域视图只读展示（蓝色渐变表示刻度，非真实水深），只保留导出/导入 JSON；
 导入仍走 `SaveWater`，会触发预算重算与水外固定点裁剪。
 
+## 审核项对照（PR #751）
+
+- **P1「保存清空旧热点格 + 固定点未接判鱼链」**：已在 PR-4 消化。旧涂格列
+  （`cells_json` / `zone_cells_json` 等）与派生表 `fish_active_zone` 已删除，
+  保存侧按 `areaSig(EffectiveHotspots())` 比较固定点几何，不再有
+  `NormalizeZoneCells` / `sameZoneCells` 那类清空路径；判鱼链在
+  `internal/gameserver/ecology_hotspot.go` 的 `hotspotHitXY` / `applyFishHotspot`
+  直接读 `EffectiveHotspots()` 固定点几何。两条均属 PR-4 拆分边界，不回灌 PR-3。
+- **P2「路亚空形状按圆计算」**：按审核更严谨方案根治在读入口 `readHotspot`：加载配置时
+  按钓法（`spotMethod` 优先、`lureMain` 兜底）一次性把空 `shape` 补成 `lure`，
+  调用点传 `fish_key`；`loadHotspots()` 提前到 `reload()` 之前保证钓法真源就绪。
+  面积预览（方块 4r² vs 圆 πr²，差 21.5%）、绘制、预算、保存全程共用同一份带 shape 的点，
+  后端 `HotspotHit` 据此按方块判定。不再只在 `cfgBody` 保存路径补（那会让保存前预览口径错）。
+- **P2「热点面积采样无上限」**：按设计保留，半径和数量都不受限制、热点可增长；
+  只给「算面积」加保护：前端 `HOTSPOT_UNION_MAX_CELLS=4_000_000`、后端
+  `maxUnionSampleCells=4_000_000`，包围盒超限退化为逐热点面积求和（高估重叠、O(n)），
+  是等价算法退化而非限制跨度。
+
+## 热点护栏（审核收紧口径）
+
+- **数量上限**：`MaxHotspots=999`（原 2000），handler / service / `ValidateFixedPoints` 三处同判自动生效。
+- **半径上限按地图注入**：paint 包不 import fishmaps；`Deps.MapHalfWidthM(loc)` 由 admin bridge
+  实现，写入链的 `loc` 是中文水域名（`loc_alias.loc`），先用 `ResolveLevelKeyByName` 换成 level key，
+  再查 `fishmaps.Scenes[level].Size/2`（level_001_lake 300 m、level_011_ladoga_02 1500 m），
+  海图 `level_012_north_sea` 特判 2695 m，解析失败或未知地图回落 200 m。Service 在 SavePaint / SetFixedPoints
+  / 导入三个写入链写库前调用 `clampRadiusToMap`；store 读侧只做非负与精度归一，不再硬夹 200，
+  否则大图合法热点会被误夹。只约束半径，不影响数量或采样上限。
+
 ## 迁移
 
 - `00114_water_depth_real.sql`：`fish_water_mask.depth` 改 `REAL`。

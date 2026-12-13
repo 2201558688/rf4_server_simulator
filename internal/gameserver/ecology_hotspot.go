@@ -11,12 +11,18 @@ import (
 // 生态化热点区折算（PR-4 固定点几何口径）。
 //
 // 热区唯一来源是 fish_paint.zone_fixed_points 的固定点 + 半径几何
-// （EffectiveHotvotes：自身未休眠点 + 同科临时点），不再有涂格热区、
+// （EffectiveHotspots：自身未休眠点 + 同科临时点），不再有涂格热区、
 // 3 天重掷或随机方块。落点命中按 HotspotHit（圆/方块）判定。
 // 聚团是零和的：热区内该鱼权重 ×hotFactor，其余 ×coldFactor，总权重不变；
 // 分母用活动区面积、热点用热点几何并集面积，与后台诊断同口径。
 // 强度取 fish_active_boost（档位基础值 ÷ 昼夜四项和），缺行回落档位默认，
 // 环境只改咬钩意愿（开口率），不改位置，不进这里的权重折算。
+//
+// 关于审核项「保存清空旧热点格 / 固定点未接判鱼链」（P1）：旧涂格列
+// （cells_json / zone_cells_json 等）与派生表 fish_active_zone 已在 PR-4 删除，
+// 保存侧不再规范化或清空涂格；判鱼链就在本文件 hotspotHitXY / applyFishHotspot
+// 直接读 EffectiveHotspots() 固定点几何。P1 两条均已在 PR-4 消化，不回灌 PR-3
+// （把判鱼链接到固定点属于 PR-4 拆分边界）。
 
 // hotspotActivity 是一条鱼在某水域的活动区权重和 S、热点权重和 Sh，
 // 以及非热点格里最低的基础权重 minCold（用来保证折算后不低于 1）。
@@ -59,8 +65,9 @@ func (s *Server) hotspotActivityOf(ctx context.Context, loc string, p paint.Fish
 	}
 }
 
-// applyFishHotspot 把落点格的手涂热点零和折算进本点位候选。
-// wts 入参是聚团前的真实点位权重（尚未乘环境因子）。
+// applyFishHotspot 把落点按固定点热点几何零和折算进本点位候选：
+// 命中任一激活热点（EffectiveHotspots + HotspotHit）×hf，否则 ×cf。
+// 不再读手涂格（涂格模型已删）。wts 入参是聚团前的真实点位权重（尚未乘环境因子）。
 func (s *Server) applyFishHotspot(ctx context.Context, statLoc string, keys []string, wts []float64, c fishRollContext) {
 	if !c.hasPos || math.IsNaN(c.x) || math.IsNaN(c.z) || statLoc == "" {
 		return

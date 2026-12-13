@@ -9,7 +9,9 @@ import (
 
 // HotspotHit 判断落点是否落在某个热点几何内：
 // 路亚（Shape="lure"）是以点位为中心、r 为半边长的方块；round 和空 Shape
-// 一律按半径 r 的圆处理。空 Shape 不在这里按钓法推断，调用方需先显式解析。
+// 一律按半径 r 的圆处理。空 Shape 不在这里按钓法推断——前端写入口
+// （web/paint.js 的 cfgBody）在落库时已按钓法把路亚空形状补成 "lure"，
+// 所以判鱼侧拿到的路亚点恒带形状；存量空 Shape 点按圆兜底，不会误判为方块。
 // 半径为 0 时按 0 处理（不覆盖任何格子）。
 func HotspotHit(fp FixedPoint, wx, wz float64) bool {
 	r := fp.Radius

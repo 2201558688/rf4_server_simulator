@@ -36,6 +36,7 @@ type testDeps struct {
 	savedFixedPoints  [][]FixedPoint // SaveFishPaint 每次保存的点副本（SetFixedPoints 走整行 upsert）
 	zoneEnabledWrites int            // SetFishPaintZoneEnabled 调用次数（P3-4 断言被拒时不写）
 	fixedPointErr     error          // SetFishPaintFixedPoints 注入失败：休眠落库失败时开关必须不写
+	mapHalfWidthM     float64        // MapHalfWidthM 返回值；>0 视为已知地图
 }
 
 func (d *testDeps) ListFishPaint(context.Context, string) ([]FishPaint, error) {
@@ -125,6 +126,12 @@ func (d *testDeps) PreviewFishBoost(_ context.Context, _, _ string, baseOverride
 	return 3.75
 }
 func (d *testDeps) Hotspots(context.Context, string) ([]HotSpotRow, error) { return nil, nil }
+func (d *testDeps) MapHalfWidthM(context.Context, string) (float64, bool) {
+	if d.mapHalfWidthM > 0 {
+		return d.mapHalfWidthM, true
+	}
+	return 0, false
+}
 func (d *testDeps) TunableGet(context.Context, string) (string, bool, error) {
 	return "", false, nil
 }
