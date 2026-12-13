@@ -65,16 +65,12 @@ type activityCell struct {
 
 // activityCellsInScope 是活动区口径的**唯一实现**，休眠预算与冷格封顶共用：
 //   - global：全图水域格子；
-//   - deep：水深不低于逐鱼 deep_min_m 的水域格子；
-//   - area + band：只看深度带覆盖的水域格子，涂格视为旧口径残留不参与；
-//   - area + auto：涂格有数据 → 有效涂格（权重>0）；涂格空 → 回落深度带；两者都空 → 0。
+//   - area：只看深度带覆盖的水域格子；
+//   - 旧涂格与 deep/DeepMinM 分支已随 PR-4 旧模型删除。
 //
 // A5 陷阱：InDepthBand 空带返回 true。这里必须先判 len(p.DepthBands)>0，
-// 否则 band 下没配带的鱼会把全部水域算作活动区（封顶反向放开、预算反向放宽）。
-// auto 涂格分支是兼容分支，PR-4 随 WeightAt 的 auto 分支一并删除。
-//
-// water 是惰性供给：只有真正走到需要水域的分支才取数。auto+涂格与 band 空带
-// 守卫都在取数前返回，封顶路径不再无条件多查一次全图水纹（复审 N4）。
+// 否则没配带的鱼会把全部水域算作活动区（封顶反向放开、预算反向放宽）。
+// water 是惰性供给：area 空带守卫在取数前返回，封顶路径不无条件多查全图水纹。
 func activityCellsInScope(p *FishPaint, water func() []WaterCell) []activityCell {
 	if p == nil {
 		return nil
@@ -91,21 +87,10 @@ func activityCellsInScope(p *FishPaint, water func() []WaterCell) []activityCell
 	}
 	switch p.Mode {
 	case "area":
-		if p.ActivitySource != ActivitySourceBand && len(p.Cells) > 0 {
-			for _, c := range p.Cells {
-				if c[2] <= 0 {
-					continue
-				}
-				out = append(out, activityCell{GX: c[0], GZ: c[1], Weight: float64(c[2])})
-			}
-			return out
-		}
 		if len(p.DepthBands) == 0 {
 			return nil
 		}
 		addWater(func(d float64) bool { return p.InDepthBand(d) })
-	case "deep":
-		addWater(func(d float64) bool { return d >= p.DeepMinM })
 	default:
 		addWater(func(float64) bool { return true })
 	}

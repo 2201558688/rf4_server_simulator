@@ -2168,7 +2168,6 @@
  "admin.api.membership_profile_missing": "本地角色不存在",
  "admin.record_validation.grade": "无效档位",
  "admin.record_validation.weight": "{item}：重量不在所选档位内，或该鱼种没有此档位",
- "admin.ecology.active_snapshot_missing": "该鱼当前周期没有活跃区快照",
  "admin.happy_hour.ready": "欢乐时光就绪，首次抛竿/挖饵/制作后激活。",
  "admin.happy_hour.active": "欢乐时光进行中，剩余约 {minutes} 分钟。",
  "admin.happy_hour.reset": "重置",

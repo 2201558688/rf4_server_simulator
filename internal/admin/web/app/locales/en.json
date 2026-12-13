@@ -2168,7 +2168,6 @@
  "admin.api.membership_profile_missing": "Local character does not exist",
  "admin.record_validation.grade": "Invalid catch grade",
  "admin.record_validation.weight": "{item}: weight is outside the selected grade or this species has no such grade",
- "admin.ecology.active_snapshot_missing": "This fish has no activity snapshot for the current period",
  "admin.happy_hour.ready": "Happy hour is ready; your first cast, bait digging or crafting activates it.",
  "admin.happy_hour.active": "Happy hour is running, about {minutes} minutes remaining.",
  "admin.happy_hour.reset": "Reset",

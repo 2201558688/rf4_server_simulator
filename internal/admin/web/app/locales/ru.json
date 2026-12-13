@@ -2168,7 +2168,6 @@
  "admin.api.membership_profile_missing": "Локальный персонаж не существует",
  "admin.record_validation.grade": "Недопустимый разряд улова",
  "admin.record_validation.weight": "{item}: вес не соответствует выбранному разряду либо у этого вида нет такого разряда",
- "admin.ecology.active_snapshot_missing": "У этой рыбы нет снимка активности за текущий период",
  "admin.happy_hour.ready": "Счастливый час готов: активируется первым забросом, копкой приманки или изготовлением.",
  "admin.happy_hour.active": "Счастливый час идёт, осталось около {minutes} мин.",
  "admin.happy_hour.reset": "Сбросить",

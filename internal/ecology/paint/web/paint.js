@@ -31,7 +31,7 @@ async function coreHooks(scope) {
 const CELL = 8;             // 8 米细格
 // 格坐标绝对护栏（±8192 格 = ±65536 米），与后端 store.FishCellAbsMax 一致。
 // 纸地图原点可为负（如 Kirzah River -500,-500），大图跨度可达 3000 米，
-// 所以不能用 fish_active_zone_span（0..127）当地图边界来过滤热点区域。
+// 地图边界按地图实际尺寸算，不拿固定格数当边界。
 const CELL_ABS_MAX = 8192;
 const SIZE = 2048;
 const PALETTE = ['#ff6b6b', '#ff9f43', '#ffd93d', '#6bcB77', '#4d96ff', '#9b59b6', '#00d2d3', '#f368e0', '#a3e635', '#fd7e14', '#20c997', '#e83e8c'];
@@ -184,7 +184,6 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     waterEdit: initialView === 'water',
     water: new Map(), waterKind: 'river', waterDepth: 20, waterDirty: false,
     // 与后端下发的名义全域格数同源（paint / water 接口）；水域格只读自服务端。
-    zoneSpan: 128,
     // 本图最深处（米）：深度计的底端刻度，来自 /api/fish/water 的 max_depth。
     mapMaxDepth: 0,
     // 钓法真源：鱼获表的钓组统计（float/bottom/lure/other），热点形状按它定。
@@ -2391,8 +2390,6 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
       if (seq !== waterLoadSeq) return;
       S.water.clear();
       for (const c of (d.rows || [])) S.water.set(cellKey(c.gx, c.gz), { kind: c.kind, depth: c.depth, band: Number.isInteger(c.band) ? c.band : -1 });
-      // 下界与后端 ActiveZoneSpan / 判鱼侧 paint.ZoneSide(=3) 一致。
-      if (Number.isFinite(Number(d.span)) && Number(d.span) >= 3) S.zoneSpan = Number(d.span);
       // 深度计底端：用服务端按已落库水域算出的本图最深值，前端不自行推算。
       S.mapMaxDepth = Number(d.max_depth) > 0 ? Number(d.max_depth) : 0;
     } catch (e) { /* 水深未加载：保持 0，尺子显示未加载，不画假刻度 */ }
@@ -2993,7 +2990,6 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
     ]);
     S.boosts = boostData && boostData.rows ? boostData.rows : {};
     S.boostBase = Math.max(1, Number(tunableData && tunableData.fish_hotspot_boost_base) || BOOST_BASE_DEFAULT);
-    if (Number.isFinite(Number(data.span)) && Number(data.span) >= 3) S.zoneSpan = Number(data.span);
     fishPresetW.clear();
     for (const [key, w] of Object.entries(data.presets || {})) fishPresetW.set(key, Number(w));
     S.cfg.clear();

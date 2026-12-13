@@ -81,33 +81,3 @@ func TestFixedPointsEndToEnd(t *testing.T) {
 		t.Fatalf("显式空数组应清空同科临时点，实得 %v", rows[0].SharedPoints)
 	}
 }
-
-// TestActivitySourceTunable 锁定 L0 开关：store 读路径按 tunable 给 ActivitySource
-// 赋值；默认（缺种子/auto）为 auto，切到 band 后 WeightAt 走纯深度带口径。
-func TestActivitySourceTunable(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "activity-source.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.SQL.Close()
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	p := FishPaint{Loc: "lake", FishKey: "bream", Mode: "area", Weight: 30,
-		Color: "#fff", Enabled: true, DepthBands: [][2]float64{{0, 5}}}
-	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
-		t.Fatal(err)
-	}
-	rows, _ := db.ListFishPaint(ctx, "lake")
-	if rows[0].ActivitySource != paint.ActivitySourceAuto {
-		t.Fatalf("默认应为 auto，实得 %q", rows[0].ActivitySource)
-	}
-	if err := db.TunableSet(ctx, paint.FishPaintActivitySourceKey, paint.ActivitySourceBand, "test"); err != nil {
-		t.Fatal(err)
-	}
-	rows, _ = db.ListFishPaint(ctx, "lake")
-	if rows[0].ActivitySource != paint.ActivitySourceBand {
-		t.Fatalf("切 band 后应为 band，实得 %q", rows[0].ActivitySource)
-	}
-}

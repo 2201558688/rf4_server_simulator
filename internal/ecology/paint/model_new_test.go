@@ -86,33 +86,28 @@ func TestNewModelEffectiveHotspots(t *testing.T) {
 	}
 }
 
-func TestNewModelWeightAtBands(t *testing.T) {
+func TestNewModelWeightAt(t *testing.T) {
 	base := FishPaint{Enabled: true, Mode: "global", Weight: 40}
-	if got := WeightAtBands(base, false, 0); got != 40 {
+	if got := WeightAt(base, false, 0); got != 40 {
 		t.Fatalf("global: %v", got)
 	}
 	base.Mode = "area"
-	if got := WeightAtBands(base, true, 5); got != 0 {
+	if got := WeightAt(base, true, 5); got != 0 {
 		t.Fatalf("area 无带应不出: %v", got)
 	}
 	base.DepthBands = [][2]float64{{2, 8}}
-	if got := WeightAtBands(base, true, 5); got != 40 {
+	if got := WeightAt(base, true, 5); got != 40 {
 		t.Fatalf("area 带内: %v", got)
 	}
-	if got := WeightAtBands(base, true, 15); got != 0 {
+	if got := WeightAt(base, true, 15); got != 0 {
 		t.Fatalf("area 带外: %v", got)
 	}
-	if got := WeightAtBands(base, false, 15); got != 40 {
+	if got := WeightAt(base, false, 15); got != 40 {
 		t.Fatalf("area 水深未知应放行: %v", got)
 	}
 	base.Enabled = false
-	if got := WeightAtBands(base, true, 5); got != -1 {
+	if got := WeightAt(base, true, 5); got != -1 {
 		t.Fatalf("disabled: %v", got)
-	}
-	// 旧 WeightAt 仍走 Cells 口径，未被本 PR 改动：确认行为保持。
-	legacy := FishPaint{Enabled: true, Mode: "area", Weight: 40, Cells: [][3]int{{3, 4, 17}}}
-	if got := WeightAt(legacy, 3*CellM+1, 4*CellM+1, true, false, 0); got != 17 {
-		t.Fatalf("旧 WeightAt 行为被改动: %v", got)
 	}
 }
 
@@ -154,7 +149,7 @@ func TestNewModelValidateNormalizesLegacyDirtyPoints(t *testing.T) {
 		t.Fatalf("缺坐标应记录为 false: %+v", fp[0])
 	}
 	p := FishPaint{Loc: "lake", FishKey: "salvel_l", Mode: "area", Weight: 40,
-		Enabled: true, Cells: [][3]int{{1, 2, 40}}, FixedPoints: fp}
+		Enabled: true, DepthBands: [][2]float64{{0, 10}}, FixedPoints: fp}
 	if err := p.Validate(); err != nil {
 		t.Fatalf("历史缺点归一后应通过 Validate: %v", err)
 	}
@@ -188,18 +183,5 @@ func TestNewModelInDepthBandReversed(t *testing.T) {
 	p := FishPaint{DepthBands: [][2]float64{{8, 2}}}
 	if !p.InDepthBand(5) || p.InDepthBand(9) {
 		t.Fatalf("反向区间应交换两端后判定: bands=%+v", p.DepthBands)
-	}
-}
-
-func TestNewModelWeightAtBandsDeep(t *testing.T) {
-	p := FishPaint{Enabled: true, Mode: "deep", Weight: 40, DeepMinM: 10}
-	if got := WeightAtBands(p, true, 20); got != 40 {
-		t.Fatalf("deep 深水应出鱼: %v", got)
-	}
-	if got := WeightAtBands(p, true, 5); got != 0 {
-		t.Fatalf("deep 浅水应不出: %v", got)
-	}
-	if got := WeightAtBands(p, false, 20); got != 0 {
-		t.Fatalf("deep 水深未知应与 WeightAt 一致返回 0: %v", got)
 	}
 }

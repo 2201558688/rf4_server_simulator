@@ -12,7 +12,7 @@ import (
 // 鱼群画笔分布（以鱼为中心）：后台给每条鱼配深度带/全域/深水模式，
 // 判鱼时作为逐鱼权重覆盖层，作用在图区名册之后。没配画笔的鱼完全不受影响。
 //
-// PR-4 判鱼链只走 WeightAtBands：热区一律按固定点+半径生效，活动区按深度带判定。
+// PR-4 判鱼链只走 WeightAt：热区一律按固定点+半径生效，活动区按深度带判定。
 // 水层判定深度只认 c.depthCM（厘米，/100 转米）或图一毫米真源 measuredWaterDepthM；
 // c.spotEnv.DepthM 是按 (loc,spot,x,z) 哈希生成的模拟值，不作水层判据。
 
@@ -82,7 +82,7 @@ func fishPaintDepthM(c fishRollContext) (float64, bool) {
 
 func fishPaintWeightFor(p store.FishPaint, c fishRollContext) float64 {
 	depthM, known := fishPaintDepthM(c)
-	return paint.WeightAtBands(p, known, depthM)
+	return paint.WeightAt(p, known, depthM)
 }
 
 // applyFishPaint 把画笔分布作为逐鱼权重覆盖层作用到候选上：

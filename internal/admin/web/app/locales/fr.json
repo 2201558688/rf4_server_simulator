@@ -2168,7 +2168,6 @@
  "admin.api.membership_profile_missing": "Le personnage local n’existe pas",
  "admin.record_validation.grade": "Classe de prise invalide",
  "admin.record_validation.weight": "{item} : le poids ne correspond pas à la classe choisie ou cette espèce ne possède pas cette classe",
- "admin.ecology.active_snapshot_missing": "Ce poisson ne possède pas de cliché d’activité pour la période actuelle",
  "admin.happy_hour.ready": "Le happy hour est prêt ; le premier lancer, creusage d’appâts ou artisanat l’active.",
  "admin.happy_hour.active": "Happy hour en cours, environ {minutes} minutes restantes.",
  "admin.happy_hour.reset": "Réinitialiser",
