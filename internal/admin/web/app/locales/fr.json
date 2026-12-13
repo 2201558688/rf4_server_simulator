@@ -2375,5 +2375,12 @@
  "admin.ecology.text_350": "Saisissez un nom de famille pour rejoindre ; videz le champ pour quitter et supprimer les zones temporaires. Les zones partagées comptent comme des zones normales pour le budget de surface, la limite du multiplicateur et le calcul des prises ; profondeurs, poids et géométrie propre restent individuels.",
  "admin.ecology.text_351": "Famille mise à jour : {v0} ; zones temporaires synchronisées",
  "admin.ecology.text_352": "Les données de poissons, zones et profondeurs de l’éditeur écologique nécessitent une connexion.",
- "admin.shell.request_timeout": "La requête a expiré ({v0} s)"
+ "admin.shell.request_timeout": "La requête a expiré ({v0} s)",
+ "admin.players.item_quantity": "Modifier la quantité",
+ "admin.players.item_quantity_prompt": "Saisissez la nouvelle quantité (entier positif)",
+ "admin.players.item_quantity_invalid": "La quantité doit être un entier entre 1 et 1000000000",
+ "admin.players.item_quantity_queued": "Modification de la quantité mise en file",
+ "admin.players.item_quantity_done": "Quantité mise à jour",
+ "admin.players.item_quantity_failed": "Échec de la modification de quantité",
+ "admin.api.item_quantity_target": "Seuls les objets empilables non montés peuvent être modifiés"
 }

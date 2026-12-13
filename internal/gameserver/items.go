@@ -158,11 +158,8 @@ const couponCategory = 74
 // 没有可堆叠件用的 ljnnpokapig。
 const couponWireClass = "ahgeldclmdj"
 
-// 客户端计件类别（可堆叠合并）；钓线(11)/前导(15) 同名字段是长度 m；浮漂(28) 显式非计件。
-var countableCategories = map[int64]bool{
-	14: true, 18: true, 19: true, 20: true, 26: true, 27: true,
-	29: true, 30: true, 42: true, 45: true, 46: true, 58: true,
-}
+// 客户端计件类别（可堆叠合并），口径由 store 统一维护。
+var countableCategories = store.CountableItemCategories()
 
 // fieldIdxByCS 按 cs 名（描述符属性名）定位字段 idx。
 func fieldIdxByCS(class, csName string) int {
@@ -437,6 +434,7 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value, 
 	// 损坏态投影：耐久耗尽的装备点亮客户端红框/折断渲染（只动 wire，不落库）。
 	// 必须放在 rebuildRod 之后——竿的 hgaijieklek 会按定义基值重建，之前写入会被抹掉。
 	applyBrokenItemState(class, obj, it.Durability)
+	s.projectLegacyReelBreak(ctx, it, obj.Fields)
 	if isLureRow(it) {
 		if err := s.projectLureHookSlots(ctx, it, obj); err != nil {
 			return nil, err
@@ -632,9 +630,9 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
 			}{{csWorkmanship, it.Workmanship}, {csDurability, it.Durability}} {
 				si := fieldIdxByCS(sub.Class, pair.cs)
 				// 刹车片耐久是零件自己的磨损数据（工坊修复/换件依赖它），
-				// 只在缺失（nil/0）时用母轮耐久初始化，已有值必须保留。
+				// 只在缺失时用母轮耐久初始化，0 表示已经磨穿。
 				if pair.cs == csDurability && si >= 0 && si < len(sub.Fields) {
-					if f := sub.Fields[si]; f.Num != nil && proto.F32FromBits(uint32(*f.Num)) > 0 {
+					if sub.Fields[si].Num != nil {
 						continue
 					}
 				}
@@ -694,13 +692,13 @@ func (s *Server) canonicalizeNestedItemPhysicalFields(ctx context.Context, class
 			changed = true
 		}
 		// 子件耐久是零件自己的磨损数据（工坊修复/换件依赖它），
-		// 只在缺失（nil/0）时用母物品耐久初始化，已有值必须保留。
+		// 渔轮子件的零耐久表示已磨尽，只有缺失时才用轮体耐久初始化。
 		if si := fieldIdxByCS(obj.Class, csDurability); si >= 0 && si < len(obj.Fields) {
 			cur := 0.0
 			if f := obj.Fields[si]; f.Num != nil {
 				cur = float64(proto.F32FromBits(uint32(*f.Num)))
 			}
-			if cur <= 0 && setWireFloat(obj.Fields, obj.Class, si, durability) {
+			if cur <= 0 && (class != "dgjinoebdop" || obj.Fields[si].Num == nil) && setWireFloat(obj.Fields, obj.Class, si, durability) {
 				changed = true
 			}
 		}

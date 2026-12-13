@@ -14,6 +14,7 @@ package gameserver
 import (
 	"context"
 	"math"
+	"slices"
 
 	"rf4server/internal/proto"
 	"rf4server/internal/store"
@@ -106,6 +107,47 @@ func reelPartWearFor(category int64, quality float64, counts reelPartCounts, per
 		return 0
 	}
 	return clampUnit(points / 100 / reelPartLifeFactor(quality))
+}
+
+// reelMechanism 通过轮子配置槽定位装置，损伤事务内无需另开连接查静态库。
+func reelMechanism(fields []proto.Field) *proto.Value {
+	i := fieldIdxByCS("dgjinoebdop", "oiaplokhcii")
+	if i >= 0 && i < len(fields) {
+		if gear := fields[i].Val; gear != nil && gear.Class == categoryWireClass[reelPartCatGear].Class {
+			return gear
+		}
+	}
+	return nil
+}
+
+// 旧版锁轮过载只清零轮体。背包和工坊都在自己的字段副本上补出损坏的
+// 传动装置，只有提交维修订单时才随其他零件一起写回。
+func (s *Server) projectLegacyReelBreak(ctx context.Context, it *store.Item, fields []proto.Field) {
+	if it.WireClass != "dgjinoebdop" || it.Durability != 0 {
+		return
+	}
+	gear := reelMechanism(fields)
+	if gear == nil || reelChildDurability(gear) == 0 {
+		return
+	}
+	// 已有熔断件足以解释轮体损坏。摩擦片以实际制动力为准。
+	for _, field := range fields {
+		child := field.Val
+		def := s.reelPartDef(ctx, child)
+		if def == nil || !slices.Contains(reelBodyFuseCategories, def.Category) {
+			continue
+		}
+		life := reelChildDurability(child)
+		if def.Category == reelPartCatWasher {
+			if drag, present, _ := frictionWasherDrag(child); present {
+				life = drag
+			}
+		}
+		if life <= 0 {
+			return
+		}
+	}
+	setReelChildDurability(gear, 0)
 }
 
 // reelChildDurability 读零件子实例的剩余耐久。字段缺失与 FLOAT 的 0 都按满耐久

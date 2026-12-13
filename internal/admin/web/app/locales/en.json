@@ -2375,5 +2375,12 @@
  "admin.ecology.text_350": "Enter a family name to join; clear it to leave and remove all temporary hotspots. Shared family hotspots count as normal hotspots for area budget, boost caps and catch rolls; depth bands, weight and own geometry stay per fish.",
  "admin.ecology.text_351": "Family updated to {v0}; temporary hotspots synced",
  "admin.ecology.text_352": "Fish, hotspot and depth data in the ecology editor requires a sign-in to view and edit.",
- "admin.shell.request_timeout": "Request timed out ({v0}s)"
+ "admin.shell.request_timeout": "Request timed out ({v0}s)",
+ "admin.players.item_quantity": "Set quantity",
+ "admin.players.item_quantity_prompt": "Enter the new item quantity (positive integer)",
+ "admin.players.item_quantity_invalid": "Quantity must be an integer from 1 to 1000000000",
+ "admin.players.item_quantity_queued": "Quantity update queued",
+ "admin.players.item_quantity_done": "Quantity updated",
+ "admin.players.item_quantity_failed": "Quantity update failed",
+ "admin.api.item_quantity_target": "Only unmounted stackable items can be changed"
 }

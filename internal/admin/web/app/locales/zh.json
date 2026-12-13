@@ -2375,5 +2375,12 @@
  "admin.ecology.text_350": "填科组名加入；清空即移出并删除临时热点。同科共享的热点在本鱼身上按正常热点参与面积预算、倍率上限与判鱼折算；水深/权重/自身几何仍逐鱼独立。",
  "admin.ecology.text_351": "同科已更新为 {v0}，临时热点已同步",
  "admin.ecology.text_352": "生态编辑器的鱼群、热点与水深数据需要登录后才能查看和编辑。",
- "admin.shell.request_timeout": "请求超时（{v0} 秒）"
+ "admin.shell.request_timeout": "请求超时（{v0} 秒）",
+ "admin.players.item_quantity": "修改数量",
+ "admin.players.item_quantity_prompt": "输入新的物品数量（正整数）",
+ "admin.players.item_quantity_invalid": "数量必须是 1 到 1000000000 的整数",
+ "admin.players.item_quantity_queued": "数量修改已提交",
+ "admin.players.item_quantity_done": "数量修改完成",
+ "admin.players.item_quantity_failed": "数量修改失败",
+ "admin.api.item_quantity_target": "只能修改未挂载的可堆叠物品"
 }
