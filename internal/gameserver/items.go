@@ -612,9 +612,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
 			changed = true
 		}
 	} else if class == "cnolibojkao" {
-		// 竿根强度是断竿门槛，按手柄耐久投影；竿本体 durability 只表达综合磨损度。
-		if strength, ok := strengthBitsFor(def, rodHandleDurabilityFromFields(fields)); ok &&
-			setWireFloat(fields, class, fieldIdxByCS(class, csStrength), strength) {
+		if canonicalizeRodStrength(def, it, fields) {
 			changed = true
 		}
 	} else if strength, ok := s.itemStrengthForPush(ctx, def, it, fields); ok {
@@ -703,15 +701,15 @@ func (s *Server) canonicalizeNestedItemPhysicalFields(ctx context.Context, class
 		if err != nil || def == nil {
 			continue
 		}
-		// 手把节与主动齿轮的显式 0 表示已经磨尽，只有字段缺失才按满耐久初始化；
-		// 轮子其他子件同理（轮体 0 也是真的磨完）。竿坯/导环仍按旧口径用母件耐久补齐。
+		// 竿坯、手把节与主动齿轮的显式 0 表示已经磨尽，只有字段缺失才按满耐久初始化；
+		// 轮子其他子件同理（轮体 0 也是真的磨完）。导环仍按旧口径用母件耐久补齐。
 		if si := fieldIdxByCS(obj.Class, csDurability); si >= 0 && si < len(obj.Fields) {
 			raw := obj.Fields[si].Num
 			initial, missing := durability, raw == nil || proto.F32FromBits(uint32(*raw)) <= 0
-			if class == "dgjinoebdop" || def.Category == reelPartCatRodHandle {
+			if class == "dgjinoebdop" || def.Category == reelPartCatRodHandle || def.Category == reelPartCatRodBlank {
 				missing = raw == nil
 			}
-			if def.Category == reelPartCatRodHandle || def.Category == reelPartCatBearing || def.Category == reelPartCatGear {
+			if def.Category == reelPartCatRodBlank || def.Category == reelPartCatRodHandle || def.Category == reelPartCatBearing || def.Category == reelPartCatGear {
 				initial = 1
 			}
 			if missing && setWireFloat(obj.Fields, obj.Class, si, initial) {
@@ -770,6 +768,16 @@ func canonicalizeNestedItemContainers(class string, fields []proto.Field) bool {
 		}
 	}
 	return changed
+}
+
+// 竿根与最弱环使用相同的竿坯剩余强度，导环和手柄不会改变承力。
+func canonicalizeRodStrength(def *store.ItemDef, rod *store.Item, fields []proto.Field) bool {
+	rated := rodPowerKg(def)
+	if rated <= 0 {
+		return false
+	}
+	kg := structuralStrength(rated, rodBlankLife(rod, fields))
+	return setWireFloat(fields, rod.WireClass, fieldIdxByCS(rod.WireClass, csStrength), kg)
 }
 
 // canonicalizeReelStrength updates only the reel root scale, leaving installed
@@ -854,6 +862,9 @@ func (s *Server) rebuildRod(ctx context.Context, it *store.Item, obj *proto.Valu
 			if idx := fieldIdxByCS(old.Class, csCreated); idx >= 0 && idx < old.FieldCount() {
 				child.Fields[fieldIdxByCS(child.Class, csCreated)].Num = old.Fields[idx].Num
 			}
+		}
+		if def.Category == gearCatRod && i == 0 && it.Durability <= 0 {
+			setReelChildDurability(child, 0)
 		}
 		obj.Fields[i].Val = child
 	}
@@ -1014,7 +1025,7 @@ func (s *Server) buildFactoryChild(ctx context.Context, rod *store.Item, sysID s
 		base |= 2048
 	}
 	setFloat(csWorkmanship, rod.Workmanship)
-	if def.Category == reelPartCatRodHandle {
+	if def.Category == reelPartCatRodHandle || def.Category == reelPartCatRodBlank {
 		setFloat(csDurability, 1)
 	} else {
 		setFloat(csDurability, rod.Durability)

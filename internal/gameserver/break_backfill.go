@@ -166,7 +166,7 @@ func (s *Server) backfillPartDurability(ctx context.Context, guid string) float6
 	switch row.WireClass {
 	case "cnolibojkao":
 		fields, _ := FieldsFromJSON(row.FieldsJSON)
-		return rodHandleDurabilityFromFields(fields)
+		return rodBlankLife(row, fields)
 	case "dgjinoebdop":
 		fields, _ := FieldsFromJSON(row.FieldsJSON)
 		return reelChildDurability(reelMechanism(fields))

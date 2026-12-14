@@ -891,7 +891,7 @@ func (s *Server) resolveGearBreak(ctx context.Context, uid int64, rodGUID, repor
 		cs = append(cs, candidate{part: "connector", guid: ids.ConnectorGUID, category: catLeaderLock,
 			kg: spec.ConnectorStrengthKg, priority: 0})
 	}
-	if rod.Durability > 0 && (spec.RodPowerKg > 0 || ids.RodHandleDurability == 0) {
+	if rod.Durability > 0 && (spec.RodPowerKg > 0 || ids.RodBlankDurability == 0) {
 		cs = append(cs, candidate{part: "rod", guid: rodGUID, category: gearCatRod, kg: spec.RodPowerKg, priority: 3})
 	}
 	// 钩与线组同级：同强度时先断子线，再断钩。
@@ -1614,11 +1614,16 @@ func (s *Server) breakRodTx(ctx context.Context, uid int64, rodGUID, brokenGUID 
 		return nil, errDurabilityField
 	}
 	rod.Durability = 0
+	if blank := rodBlank(fields); blank != nil {
+		setReelChildDurability(blank, 0)
+		bumpCreatedTicks(blank.Fields, blank.Class)
+	}
+	setWireFloat(fields, rod.WireClass, fieldIdxByCS(rod.WireClass, csStrength), 0)
 	if err := updateItemFieldsTx(ctx, s.DB, tx, rod, fields); err != nil {
 		return nil, err
 	}
 
-	// 断竿只报废竿本体：耐久归零、不能取竿也不能抛投；竿子是"断了竿梢"，
+	// 断竿只报废竿本体：耐久归零、不能取竿也不能抛投。
 	// 竿本体和竿上的渔轮都保留（轮子没坏，仍挂在竿上）。主线不整卷判死：
 	// 只按 17/9 上报的实际放线米数扣（与断主线同源），扣剩的线留在竿上；
 	// f5 钓组与挂线配件（引线/钩/饵/浮漂/铅坠等）全部丢失销毁。

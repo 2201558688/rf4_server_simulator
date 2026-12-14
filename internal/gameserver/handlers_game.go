@@ -965,7 +965,7 @@ func hCast(ctx *Ctx) ([]byte, bool) {
 	st.mu.Unlock()
 	if broken {
 		ctx.Log.Info("14/2 被拒：鱼竿已损坏", "rod", shortGUID(gear))
-		ctx.ReplyFailure("System.InvalidOperationException", "鱼竿已损坏，请先修理")
+		ctx.ReplyFailure("System.InvalidOperationException", "竿坯已损坏，无法维修，请更换鱼竿")
 		return nil, true
 	}
 	// 水域装备限制：竿或已装渔轮被当前地图禁用时不可抛投

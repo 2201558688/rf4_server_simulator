@@ -8,9 +8,7 @@ import (
 
 // TestMigrateLegacyRodHandleDurability 锁定存量手把节耐久归位。
 //
-// 旧物化把竿树 f1 抄成建竿那一刻的竿本体耐久；断竿门槛改按 f1 计算后，
-// 这些陈旧值会把门槛永久压低。迁移必须把它归 1，且只执行一次——玩家之后
-// 把手把节修到损坏，不能被重启复活。
+// 手柄归位前后均不能影响竿坯强度，且归位不能重复执行。
 func TestMigrateLegacyRodHandleDurability(t *testing.T) {
 	t.Parallel()
 	srv, db := newDetachTestServer(t)
@@ -79,7 +77,7 @@ func TestMigrateLegacyRodHandleDurability(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 归位前：断竿门槛被陈旧值压低。
+	// 归位前，陈旧手柄不能降低断竿门槛。
 	spec := srv.loadGearSpec(ctx, srv.rigGearIDs(ctx, uid, rod.GUID))
 	row, err = db.GetItemByGUID(ctx, rod.GUID)
 	if err != nil || row == nil {
@@ -89,8 +87,8 @@ func TestMigrateLegacyRodHandleDurability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := spec.RodPowerKg, rodPowerKg(def)*0.4; math.Abs(got-want) > 1e-5 {
-		t.Fatalf("迁移前断竿强度=%v，期望按陈旧手把节折算为 %v", got, want)
+	if got, want := spec.RodPowerKg, rodPowerKg(def); math.Abs(got-want) > 1e-5 {
+		t.Fatalf("迁移前断竿强度=%v，期望按满耐久竿坯计算为 %v", got, want)
 	}
 
 	if err := srv.RepairItemPhysics(ctx); err != nil {

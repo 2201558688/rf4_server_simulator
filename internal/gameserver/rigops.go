@@ -1421,7 +1421,7 @@ func (s *Server) rigSetComponent(ctx context.Context, uid int64, parentGUID stri
 		res.Rejected = true
 		return res
 	}
-	// 断竿不能继续装配：竿耐久归零后须先修理，再重组线组。
+	// 断竿不能继续装配，保留的渔轮和余线可以拆下换竿。
 	if prow, perr := s.DB.GetItemByGUID(ctx, parentGUID); perr == nil && prow != nil {
 		if pcat, _ := s.itemCategoryOf(ctx, prow); pcat == gearCatRod && prow.Durability <= 0 {
 			s.log.Warn("装配被拒：父竿已损坏", "parent", shortGUID(parentGUID),

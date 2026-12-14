@@ -242,6 +242,14 @@ func TestBrokenRodPersistsZeroDurabilityAndCannotMount(t *testing.T) {
 	if err != nil || row == nil || row.Durability > 0 {
 		t.Fatalf("断竿耐久应落库为 0: row=%+v err=%v", row, err)
 	}
+	stored := snapshotFields(t, row.FieldsJSON)
+	if reelChildDurability(stored[0].Val) != 0 || snapshotFloat(stored, row.WireClass, csStrength) != 0 {
+		t.Fatal("断竿必须同步清零竿坯及承力")
+	}
+	rebuilt, err := srv.ItemToTree(ctx, row)
+	if err != nil || reelChildDurability(rebuilt.Fields[0].Val) != 0 || reelChildDurability(rebuilt.Fields[1].Val) != 1 {
+		t.Fatal("断竿重建后竿坯应保持损坏、手柄完好")
+	}
 
 	hook, err := srv.CreateItem(ctx, uid, "clas_20163", "backpack", 1)
 	if err != nil {
