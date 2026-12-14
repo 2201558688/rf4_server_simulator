@@ -481,7 +481,8 @@ func TestWorkshopRodMixedBlankOrder(t *testing.T) {
 		t.Fatalf("手柄和导环订单 ok=%v，扣费=%d，期望 %d", ok, charged, want)
 	}
 	fresh := mustItem(t, db, rod.GUID)
-	if fresh.Durability != before.Durability || math.Abs(reelChildDurability(rodBlank(snapshotFields(t, fresh.FieldsJSON)))-0.1) > 1e-6 {
+	blank, _ = snapshotPart(t, srv, snapshotFields(t, fresh.FieldsJSON), reelPartCatRodBlank)
+	if fresh.Durability != before.Durability || math.Abs(reelChildDurability(blank)-0.1) > 1e-6 {
 		t.Fatal("修导环和手柄不应修复竿坯或整竿")
 	}
 	for _, p := range srv.repairPartsOf(ctx, fresh) {

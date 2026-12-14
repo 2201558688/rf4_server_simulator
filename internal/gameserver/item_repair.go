@@ -133,8 +133,8 @@ func (s *Server) repairLureHookSlots(ctx context.Context) (int, error) {
 // migrateLegacyRodHandleDurability 把存量竿的手把节（竿树 f1）耐久归位为 1。
 //
 // 旧物化把 f1 写成建竿那一刻的竿本体耐久：那时竿体已经磨损的档，f1 会永远
-// 停在小于 1 的值上，而竿本体之后继续磨损、手把节却再也不会被写。这些陈旧值
-// 会在工坊产生无关的手柄维修费用。断竿门槛由竿坯决定。
+// 停在小于 1 的值上，而竿本体之后继续磨损、手把节却再也不会被写。断竿门槛
+// 改按 f1 计算后，这些陈旧值会把门槛永久压低，玩家只能自掏工坊费用修回来。
 // 手把节官服实测不磨损，正确初值就是满耐久，因此一次性归 1；工坊修复本来
 // 也把它置 1，与运行期语义一致。必须靠 KV 标记保证只执行一次，否则玩家
 // 通过工坊修到损坏之后又被复活。
@@ -311,7 +311,7 @@ func (s *Server) RepairItemPhysics(ctx context.Context) error {
 		s.log.Info("拟饵钩槽迁移完成", "lures_fixed", fixed)
 	}
 	// 旧物化把竿根 f1 手把节的耐久抄成建竿时的竿本体耐久，磨损过的老档会
-	// 错误显示手柄磨损。手把节官服不磨损，归 1 才是正确初值。
+	// 永久带着偏低的断竿门槛。手把节官服不磨损，归 1 才是正确初值。
 	if fixed, err := s.migrateLegacyRodHandleDurability(ctx); err != nil {
 		return fmt.Errorf("物品物理状态修复：手把节耐久迁移: %w", err)
 	} else if fixed > 0 {
@@ -437,11 +437,6 @@ func (s *Server) RepairItemPhysics(ctx context.Context) error {
 				return fmt.Errorf("物品物理状态修复：重建鱼竿 %s: %w", guid, err)
 			}
 			fields = obj.Fields
-			// 旧档竿坯已磨穿但整竿耐久仍为正时，同步停用，避免重新装配或抛投。
-			if it.Durability > 0 && rodBlankLife(it, fields) <= 0 {
-				it.Durability = 0
-				rowChanged = true
-			}
 			// f16 是每次下发都会刷新的动态时间戳，不参与持久化变化判断；
 			// f0、f5 等字段仍通过后续 JSON 比较检测。
 			if hasRodCreated {

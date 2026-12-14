@@ -619,13 +619,6 @@ func (s *Server) applyRodStressWear(ctx context.Context, uid int64, rodGUID stri
 	if len(parts) == 0 {
 		return nil // 没磨到就不写库（子件齐全但速率关到 0 的场合）
 	}
-	if rodBlankLife(row, fields) <= 0 {
-		row.Durability = 0
-		setWireFloat(fields, row.WireClass, fieldIdxByCS(row.WireClass, csDurability), 0)
-	}
-	if def, err := s.itemDefForRow(ctx, row); err == nil && def != nil {
-		canonicalizeRodStrength(def, row, fields)
-	}
 	bumpCreatedTicks(fields, row.WireClass)
 	fj, err := FieldsToJSON(fields)
 	if err != nil {

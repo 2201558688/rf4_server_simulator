@@ -1,11 +1,21 @@
 package gameserver
 
+// 机构强度统一口径（reel_strength.json）：规格表收录的轮子，锁轮承力 =
+// 出厂规格 × 轴承子件耐久——与客户端轮根字段同源（官方 4/22 实抓：Turion SW
+// 30000 满耐久 127.94，磨损后 126.35）；本体耐久归 0（轮子损坏）承力归零；
+// 摩擦磨耗只作用于 1~29 档泄力（BaseDragKg 不变）。未收录的轮子回退旧公式
+// （基础制动力 × 耐久倍率），行为不变。
+//
+// 历史注：本文件最初按"机构强度存 def attrs kngaaefkpka、忽略磨损"设计
+// （TDD 未完成）；2026-11-11 统一到 reel_strength.json 数据源与官方实测的
+// 磨损衰减口径，attrs 导入方案废弃。
+
 import (
 	"math"
 	"testing"
 )
 
-func TestReelBreakPowerUsesDriveGearDurabilityOnly(t *testing.T) {
+func TestReelBreakPowerUsesBearingDurabilityOnly(t *testing.T) {
 	srv, db := newRigTestServer(t)
 	ctx := t.Context()
 	reel, err := srv.CreateItem(ctx, reviewWearUID, "spin_5274", "backpack", 1)
@@ -28,13 +38,13 @@ func TestReelBreakPowerUsesDriveGearDurabilityOnly(t *testing.T) {
 	if err := db.UpdateItemFields(ctx, reel.GUID, fj, reel.Qty, 0.2, reel.Workmanship, reel.RigGUID); err != nil {
 		t.Fatal(err)
 	}
-	if got := srv.backfillPartDurability(ctx, reel.GUID); math.Abs(got-0.1) > 1e-5 {
+	if got := srv.backfillPartDurability(ctx, reel.GUID); math.Abs(got-0.7) > 1e-5 {
 		t.Fatalf("炸轮补判耐久=%v", got)
 	}
 	reel = reloadReel(t, db, reel.GUID)
-	want := 127.94 * 0.37
+	want := 127.94 * 0.7
 	if got, ok := srv.reelBreakStrength(ctx, reel, fields); !ok || math.Abs(got-want) > 1e-4 {
-		t.Fatalf("炸轮阈值=%f，期望只按主动齿轮耐久计算为 %f", got, want)
+		t.Fatalf("炸轮阈值=%f，期望只按轴承耐久计算为 %f", got, want)
 	}
 }
 
@@ -49,7 +59,7 @@ func TestReelLockedDragUsesOfficialStrength(t *testing.T) {
 	if err != nil || row == nil {
 		t.Fatalf("读轮失败: %v", err)
 	}
-	// 满齿轮耐久：锁轮承力恒等于出厂规格，不吃轴承/齿轮/耐久倍率。
+	// 满轴承耐久：锁轮承力恒等于出厂规格，不吃轴承/齿轮/耐久倍率。
 	if got := srv.reelLockedDragFromRow(ctx, row); got != 127.94 {
 		t.Fatalf("spin_5274 锁轮承力 = %v, want 127.94", got)
 	}
@@ -71,7 +81,9 @@ func TestReelLockedDragUsesOfficialStrength(t *testing.T) {
 	}
 }
 
-func TestReelLockedDragIgnoresBearingWear(t *testing.T) {
+// 官方实抓锚点：同一颗轮磨损后锁轮承力随轴承耐久衰减
+// （Turion SW 30000：127.94 × 0.98779 ≈ 126.35；底钓/路亚两颗 Tagara II 6000 同证）。
+func TestReelLockedDragScalesWithBearingWear(t *testing.T) {
 	srv, db := newRigTestServer(t)
 	ctx := t.Context()
 	reel, err := srv.CreateItem(ctx, reviewWearUID, "spin_5274", "backpack", 1)
@@ -102,8 +114,8 @@ func TestReelLockedDragIgnoresBearingWear(t *testing.T) {
 		t.Fatalf("读轮失败: %v", err)
 	}
 	got := srv.reelLockedDragFromRow(ctx, row)
-	if diff := got - 127.94; diff > 0.01 || diff < -0.01 {
-		t.Fatalf("仅轴承磨损时锁轮承力 = %v, want 127.94", got)
+	if diff := got - 127.94*0.98779; diff > 0.01 || diff < -0.01 {
+		t.Fatalf("轴承 0.98779 时锁轮承力 = %v, want %v（官方实抓 126.35）", got, 127.94*0.98779)
 	}
 }
 
@@ -129,8 +141,8 @@ func TestReelLockedDragDefFallbackWithoutStrength(t *testing.T) {
 	}
 }
 
-// 规格表收录、但实例行缺失时走定义回退：出厂机构强度
-// （拿不到主动齿轮时按完好处理，损坏轮除外）。
+// 规格表收录、但实例行缺失时走定义回退：机构强度 × 本体耐久
+// （拿不到轴承子件耐久，本体耐久作代理）。
 func TestReelLockedDragDefFallbackUsesStrength(t *testing.T) {
 	srv, _ := newRigTestServer(t)
 	ctx := t.Context()
@@ -139,7 +151,7 @@ func TestReelLockedDragDefFallbackUsesStrength(t *testing.T) {
 		t.Fatalf("读定义失败: %v", err)
 	}
 	ids := rigGearIDs{Reel: def.ItemID, ReelDurability: 0.98779}
-	want := 127.94
+	want := 127.94 * 0.98779
 	if got := srv.reelLockedDragForSpec(ctx, ids, def); got != want {
 		t.Fatalf("机构强度回退 = %v, want %v", got, want)
 	}

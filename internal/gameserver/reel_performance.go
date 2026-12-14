@@ -92,20 +92,20 @@ func reelLockMultiplier(durability float64) float64 {
 
 // reelBearingFactor 把轴承品质与剩余耐久映射为传力效率。低档轴承会让制动力产生
 // 少量损失，高档轴承接近完整传递摩擦片的制动力；轴承磨旧后再掉一截（最多 −15%），
-// 不改变主动齿轮的炸轮门槛。
+// 所以换轴承是真的能把泄力与锁轮承力找回来。
 func reelBearingFactor(quality, durability float64) float64 {
 	quality = math.Max(0, math.Min(100, quality))
 	return (0.90 + quality/1000) * (0.85 + 0.15*clampUnit(durability))
 }
 
 // reelGearFactor 把齿轮品质与剩余耐久映射为传动效率。齿轮磨旧会让传动链打滑，
-// 影响电机输出及未收录型号的锁轮估算。
+// 锁轮承力最多再掉 10%：齿轮是长期账，但确实参与承力。
 func reelGearFactor(quality, durability float64) float64 {
 	quality = math.Max(0, math.Min(100, quality))
 	return (0.95 + quality/2000) * (0.90 + 0.10*clampUnit(durability))
 }
 
-// reelLockedDragKg 用于未收录型号的锁轮估算：剩余制动力 x 本体耐久档位倍率 x 轴承效率
+// reelLockedDragKg 是锁轮承力的唯一算法：剩余制动力 x 本体耐久档位倍率 x 轴承效率
 // x 齿轮效率。性能表落库与搏鱼裁决都必须走这一条，否则磨了摩擦片而力度上限不动，
 // "满红不爆"只修好一半。
 func reelLockedDragKg(base, durability, bearingFactor, gearFactor float64) float64 {
@@ -175,14 +175,18 @@ func (s *Server) reelMotorCapacityInFields(ctx context.Context, row *store.Item,
 // 机械承力与电机有效承力取小，再乘实时倍率。普通轮、缺失电机或电机已损坏时
 // 自动退回普通机械锁轮，避免电机归零把手动摇轮也判成 0。
 //
-// 收录型号和轮根共用主动齿轮强度。未收录型号仍按实际制动力估算锁轮输出。
+// 机械承力口径：规格表（reel_strength.json）命中的轮子 = 出厂轮根规格 × 轴承
+// 子件耐久——与客户端轮根字段同源（官方 4/22 实抓：Turion SW 30000 满耐久
+// 127.94，磨损后 126.35）；本体耐久归 0（轮子损坏）承力归零。未收录轮子回退
+// 旧公式（基础制动力 × 耐久倍率 × 轴承 × 齿轮）。
 func (s *Server) reelEffectiveLockedDragInFields(ctx context.Context, row *store.Item, fields []proto.Field,
 	base, durability, bearingFactor, gearFactor float64) float64 {
 	mechanical := 0.0
 	if row != nil {
 		if spec, ok := reelRootSpec(row.ItemID); ok {
 			if durability > 0 {
-				mechanical = reelMechanismStrength(spec, fields)
+				_, _, bearingDur := s.reelPartStateFromRow(ctx, row, reelPartCatBearing)
+				mechanical = spec * clampUnit(bearingDur)
 			}
 		} else {
 			mechanical = reelLockedDragKg(base, durability, bearingFactor, gearFactor)

@@ -25,7 +25,7 @@ func attrsJSON(t *testing.T, attrs map[string]any) string {
 	return string(b)
 }
 
-func TestRodBreakPowerUsesBlankDurability(t *testing.T) {
+func TestRodBreakPowerUsesHandleDurability(t *testing.T) {
 	srv, db := newRigTestServer(t)
 	ctx := context.Background()
 	const uid = int64(1000001)
@@ -57,26 +57,26 @@ func TestRodBreakPowerUsesBlankDurability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := rodPowerKg(def) * 0.37
-	if got := srv.backfillPartDurability(ctx, rod.GUID); math.Abs(got-0.1) > 1e-5 {
+	want := rodPowerKg(def) * 0.6
+	if got := srv.backfillPartDurability(ctx, rod.GUID); math.Abs(got-0.6) > 1e-5 {
 		t.Fatalf("断竿补判耐久=%v", got)
 	}
 	if got := srv.loadGearSpec(ctx, srv.rigGearIDs(ctx, uid, rod.GUID)).RodPowerKg; math.Abs(got-want) > 1e-5 {
-		t.Fatalf("断竿强度=%f，期望只按竿坯耐久计算为 %f", got, want)
+		t.Fatalf("断竿强度=%f，期望只按手柄耐久计算为 %f", got, want)
 	}
 	fields, err := FieldsFromJSON(row.FieldsJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if changed := srv.canonicalizeItemPhysicalFields(ctx, row, fields); !changed {
-		t.Fatal("鱼竿根强度未按竿坯状态更新")
+		t.Fatal("鱼竿根强度未按手柄状态更新")
 	}
 	if got, ok := wireFloatAt(proto.Obj(row.WireClass, uint32(row.TypeID), fields...), csStrength); !ok || math.Abs(got-want) > 1e-5 {
 		t.Fatalf("下发竿根强度=%f，期望=%f ok=%v", got, want, ok)
 	}
 }
 
-func TestRodSnapshotDoesNotCopyBodyWearIntoMissingBlank(t *testing.T) {
+func TestRodSnapshotDoesNotCopyBodyWearIntoMissingHandle(t *testing.T) {
 	srv, db := newRigTestServer(t)
 	ctx := context.Background()
 	const uid = int64(1000001)
@@ -95,8 +95,8 @@ func TestRodSnapshotDoesNotCopyBodyWearIntoMissingBlank(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := reelChildDurability(tree.Fields[0].Val); got != 1 {
-		t.Fatalf("缺少竿坯独立耐久时应按满耐久初始化，实得 %v", got)
+	if got := reelChildDurability(tree.Fields[1].Val); got != 1 {
+		t.Fatalf("缺少手柄独立耐久时应按满耐久初始化，实得 %v", got)
 	}
 	def, err := srv.itemDefForRow(ctx, row)
 	if err != nil {
@@ -446,7 +446,7 @@ func TestDBRollHonorsDynamicGearCap(t *testing.T) {
 	}
 }
 
-func TestResolveGearBreakUsesBlankAndDriveGear(t *testing.T) {
+func TestResolveGearBreakUsesHandleAndBearing(t *testing.T) {
 	srv, db := newRigTestServer(t)
 	ctx := t.Context()
 	const uid = int64(1000001)
@@ -462,22 +462,11 @@ func TestResolveGearBreakUsesBlankAndDriveGear(t *testing.T) {
 	if err := db.UpsertRodSetting(ctx, rod.GUID, reelDragSettingKey, "29"); err != nil {
 		t.Fatal(err)
 	}
-	// 将竿强度放在全新与半磨损的主动齿轮之间，单独磨损轴承不能改变最弱环。
-	def, err := srv.itemDefForRow(ctx, rod)
-	if err != nil || def == nil {
-		t.Fatalf("读取竿定义失败: %v", err)
-	}
-	rated, ok := reelRootSpec(reel.ItemID)
-	if !ok || rodPowerKg(def) <= rated {
-		t.Fatal("夹具需要额定强度大于轮的竿")
-	}
-	mid := (rated*0.8/rodPowerKg(def) - 0.3) / 0.7
 	for _, tc := range []struct {
-		blank, gear, bearing float64
-		want                 string
+		handle, bearing float64
+		want            string
 	}{
-		{1, 1, 1, "reel"}, {0, 1, 1, "rod"}, {1, 0, 1, "reel"},
-		{mid, 1, 0.25, "rod"}, {mid, 0.5, 1, "reel"}, {mid, 1, 1, "rod"},
+		{1, 1, "reel"}, {0, 1, "rod"}, {1, 0, "reel"},
 	} {
 		for _, guid := range []string{rod.GUID, reel.GUID} {
 			row, err := db.GetItemByGUID(ctx, guid)
@@ -488,12 +477,10 @@ func TestResolveGearBreakUsesBlankAndDriveGear(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			child, dur := tree.Fields[0].Val, tc.blank
+			child, dur := tree.Fields[1].Val, tc.handle
 			if guid == reel.GUID {
-				bearing, _ := snapshotPart(t, srv, tree.Fields, reelPartCatBearing)
-				setReelChildDurability(bearing, tc.bearing)
-				child = reelMechanism(tree.Fields)
-				dur = tc.gear
+				child, _, _, _ = srv.selectedReelPart(ctx, tree.Fields, reelPartCatBearing)
+				dur = tc.bearing
 			}
 			if child == nil {
 				t.Fatal("缺少关键部件")
@@ -501,7 +488,7 @@ func TestResolveGearBreakUsesBlankAndDriveGear(t *testing.T) {
 			setReelChildDurability(child, dur)
 			row.Durability = 0.01
 			srv.canonicalizeItemPhysicalFields(ctx, row, tree.Fields)
-			if got := reelChildDurability(child); math.Abs(got-dur) > 1e-6 {
+			if got := reelChildDurability(child); got != dur {
 				t.Fatalf("子件耐久被覆盖: %v, want %v", got, dur)
 			}
 			fj, err := FieldsToJSON(tree.Fields)
@@ -515,38 +502,6 @@ func TestResolveGearBreakUsesBlankAndDriveGear(t *testing.T) {
 		dec, err := srv.resolveGearBreak(ctx, uid, rod.GUID, "")
 		if err != nil || dec.Part != tc.want {
 			t.Fatalf("%+v: got %+v err=%v", tc, dec, err)
-		}
-	}
-}
-
-func TestRodBlankExhaustionCannotBeRestored(t *testing.T) {
-	srv, db := newRigTestServer(t)
-	ctx := t.Context()
-	const uid = 1000001
-	for _, legacy := range []bool{false, true} {
-		rod, err := srv.CreateItem(ctx, uid, "feeder_10125_FD360", "backpack", 1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if legacy {
-			fields := snapshotFields(t, rod.FieldsJSON)
-			setReelChildDurability(rodBlank(fields), 0)
-			if err := db.UpdateItemFields(ctx, rod.GUID, snapshotJSON(t, fields), rod.Qty, 1, rod.Workmanship, rod.RigGUID); err != nil {
-				t.Fatal(err)
-			}
-		} else {
-			srv.applyRodStressWear(ctx, uid, rod.GUID, reelPartCounts{StressSecs: 1e8})
-			if mustItem(t, db, rod.GUID).Durability != 0 {
-				t.Fatal("竿坯磨穿未停用整竿")
-			}
-		}
-		if err := srv.RepairItemPhysics(ctx); err != nil {
-			t.Fatal(err)
-		}
-		row := mustItem(t, db, rod.GUID)
-		tree, err := srv.ItemToTree(ctx, row)
-		if err != nil || row.Durability != 0 || reelChildDurability(rodBlank(tree.Fields)) != 0 || snapshotFloat(tree.Fields, tree.Class, csStrength) != 0 {
-			t.Fatalf("竿坯全损后重建错误 legacy=%v err=%v", legacy, err)
 		}
 	}
 }

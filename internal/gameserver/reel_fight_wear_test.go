@@ -232,7 +232,7 @@ func TestFightReelSettleWearsWasherAndLowersDrag(t *testing.T) {
 	if math.Abs(after.BaseDragKg-before.BaseDragKg*0.5) > before.BaseDragKg*0.02 {
 		t.Fatalf("烧掉一半寿命后泄力应约减半：before=%.3f after=%.3f", before.BaseDragKg, after.BaseDragKg)
 	}
-	// 统一口径：锁轮承力=规格按主动齿轮磨损折算，不随摩擦片寿命衰减（规格表收录的轮子）；
+	// 统一口径：锁轮承力=规格×轴承耐久，不随摩擦片寿命衰减（规格表收录的轮子）；
 	// 摩擦片基准制动（1~29 档泄力）已在上面的断言里验证减半。
 	if math.Abs(after.LockedDragKg-before.LockedDragKg) > 1e-9 {
 		t.Fatalf("锁轮承力不应随摩擦片磨损变化：before=%.3f after=%.3f", before.LockedDragKg, after.LockedDragKg)
@@ -302,8 +302,8 @@ func TestFightReelWearWithoutReelIsSafe(t *testing.T) {
 	if life := reelChildDurability(fs[0].Val); life >= 1 || life <= 0 {
 		t.Fatalf("手竿搏鱼后竿坯耐久=%v", life)
 	}
-	if got := snapshotFloat(fs, row.WireClass, csStrength); got <= 0 || got >= snapshotFloat(snapshotFields(t, handRod.FieldsJSON), row.WireClass, csStrength) {
-		t.Fatalf("手竿受力后强度未下降: %v", got)
+	if got := snapshotFloat(fs, row.WireClass, csStrength); got <= 0 || got != snapshotFloat(snapshotFields(t, handRod.FieldsJSON), row.WireClass, csStrength) {
+		t.Fatalf("竿坯磨损不应改变手竿强度: %v", got)
 	}
 	srv.settleFightReelWearState(ctx, st, uid, "14/4")
 	if mustItem(t, srv.DB, handRod.GUID).FieldsJSON != row.FieldsJSON {
@@ -523,6 +523,6 @@ func TestBackfillHandRodBreaksWithoutReel(t *testing.T) {
 	}
 	f.forceDamage(f.thresh + 1)
 	if f.durability(t, f.rod) != 0 {
-		t.Fatal("无轮手竿过载补判未使竿坯损坏")
+		t.Fatal("无轮手竿过载补判未使整竿损坏")
 	}
 }

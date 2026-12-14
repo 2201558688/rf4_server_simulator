@@ -2,8 +2,9 @@ package gameserver
 
 // 轮根规格表：assets/reel_strength.json（来源 轮表.xlsx"精确锁轮表"列，按 ItemID 对齐）。
 // root_spec 是出厂满耐久轮根——渔轮实例 nlmnpekipjc(csStrength) 的标称值；
-// 在用强度由 reelMechanismStrength 按主动齿轮磨损折算。
-// 未收录时用定义额定泄力乘工艺作为额定强度，并打一次性警告。
+// 官方 4/22 实抓验证：实例轮根 = root_spec × 轴承子件耐久
+// （Turion SW 30000: 127.94×0.98779≈126.35；Tagara II 6000: 45.89×0.9756≈44.77）。
+// 未收录时用定义额定泄力乘工艺和轴承耐久计算轮根，并打一次性警告。
 //
 // 注意区分：root_spec 不是摩擦片额定（base_drag，官方语义里两者独立，比值 2.2~3.6×）。
 
@@ -79,5 +80,5 @@ func reelRootMissOnce(logf func(msg string, keys ...any), itemID string) {
 		return
 	}
 	reelStrengthMissed[itemID] = true
-	logf("轮根规格表未收录该轮子，按定义额定泄力、工艺及主动齿轮磨损计算轮根强度", "item_id", itemID)
+	logf("轮根规格表未收录该轮子，按定义额定泄力和轴承耐久计算轮根强度", "item_id", itemID)
 }

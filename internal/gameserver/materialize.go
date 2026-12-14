@@ -100,7 +100,7 @@ func (s *Server) materializeSubObjects(ctx context.Context, attrs map[string]any
 			setNum(csStateEnum, defFlags|subMountFlag)
 		}
 		setFloat(csWorkmanship, workmanship)
-		if subDef.Category == reelPartCatGear || subDef.Category == reelPartCatBearing || subDef.Category == reelPartCatRodHandle {
+		if subDef.Category == reelPartCatBearing || subDef.Category == reelPartCatRodHandle {
 			setFloat(csDurability, 1)
 		} else {
 			setFloat(csDurability, durability)
