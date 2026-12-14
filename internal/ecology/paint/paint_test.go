@@ -36,6 +36,7 @@ type testDeps struct {
 	fixedPointWrites  [][]FixedPoint // SetFishPaintFixedPoints 每次写入的点副本
 	sharedPointWrites [][]FixedPoint // SetFishPaintSharedPoints 每次写入的点副本
 	savedFixedPoints  [][]FixedPoint // SaveFishPaint 每次保存的点副本（SetFixedPoints 走整行 upsert）
+	savedSharedPoints [][]FixedPoint // SaveFishPaint 每次保存的共享点副本
 	zoneEnabledWrites int            // SetFishPaintZoneEnabled 调用次数（P3-4 断言被拒时不写）
 	fixedPointErr     error          // SetFishPaintFixedPoints 注入失败：休眠落库失败时开关必须不写
 	mapHalfWidthM     float64        // MapHalfWidthM 返回值；>0 视为已知地图
@@ -66,6 +67,7 @@ func (d *testDeps) SetFishPaintFixedPoints(_ context.Context, _, _ string, point
 func (d *testDeps) SaveFishPaint(_ context.Context, p *FishPaint, _ string) error {
 	d.saveCalls++
 	d.savedFixedPoints = append(d.savedFixedPoints, append([]FixedPoint(nil), p.FixedPoints...))
+	d.savedSharedPoints = append(d.savedSharedPoints, append([]FixedPoint(nil), p.SharedPoints...))
 	return nil
 }
 func (d *testDeps) SetFishPaintSharedPoints(_ context.Context, _, _ string, points []FixedPoint, _ string) error {
@@ -230,6 +232,28 @@ func TestSavePaintUsesDepthBandsForBudget(t *testing.T) {
 	}
 	if len(req.DepthBands) != 1 || len(slept) != 0 {
 		t.Fatalf("空带应回填且 3 格 192 m² 不休眠: bands=%+v slept=%+v", req.DepthBands, slept)
+	}
+}
+
+// TestSavePaintClampsInheritedSharedRadius 锁定共享点继承顺序：
+// 同科旧共享点是在请求体之外继承的，必须和自身点一起经过地图半宽夹取后再落库。
+func TestSavePaintClampsInheritedSharedRadius(t *testing.T) {
+	ctx := context.Background()
+	old := FishPaint{Loc: "lake", FishKey: "carp", Mode: "global", Weight: 20,
+		Enabled: true, ZoneEnabled: true, Group: "cyprinidae",
+		SharedPoints: []FixedPoint{{X: 40, Z: 40, Radius: 50, Shape: "round", Source: "group_shared"}}}
+	d := &testDeps{paintRows: []FishPaint{old}, mapHalfWidthM: 8}
+	req := FishPaint{Loc: "lake", FishKey: "carp", Mode: "global", Weight: 20,
+		Enabled: true, ZoneEnabled: true, Group: "cyprinidae",
+		FixedPoints: []FixedPoint{{X: 4, Z: 4, Radius: 1, Shape: "round"}}}
+	if _, _, err := NewService(d).SavePaint(ctx, &req, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.savedSharedPoints) == 0 || len(d.savedSharedPoints[0]) != 1 {
+		t.Fatalf("共享点未落库: %+v", d.savedSharedPoints)
+	}
+	if got := d.savedSharedPoints[0][0].Radius; got != 8 {
+		t.Fatalf("继承共享点半径应夹到地图半宽 8，实得 %v", got)
 	}
 }
 
@@ -730,5 +754,24 @@ func TestRecomputeGroupSharedLoadsPaintOnce(t *testing.T) {
 	}
 	if d.waterCalls != 0 {
 		t.Fatalf("水纹查询 %d 次，cells 已传入时期望 0 次", d.waterCalls)
+	}
+}
+
+// TestRecomputeGroupSharedClampsSharedRadius 锁定同科派生点写入：
+// 从其他鱼自身热点复制出的共享点也必须按当前地图半宽夹取。
+func TestRecomputeGroupSharedClampsSharedRadius(t *testing.T) {
+	rows := []FishPaint{
+		{Loc: "lake", FishKey: "carp", Group: "cyprinidae", Mode: "global", Weight: 10,
+			ZoneEnabled: true, FixedPoints: []FixedPoint{{X: 40, Z: 40, Radius: 50, Shape: "round"}}},
+		{Loc: "lake", FishKey: "bream", Group: "cyprinidae", Mode: "global", Weight: 10,
+			ZoneEnabled: true, FixedPoints: []FixedPoint{{X: 4, Z: 4, Radius: 1, Shape: "round"}}},
+	}
+	d := &testDeps{paintRows: rows, mapHalfWidthM: 8}
+	NewService(d).recomputeGroupShared(context.Background(), "lake", "cyprinidae", "test", nil, nil)
+	if len(d.sharedPointWrites) != 2 {
+		t.Fatalf("应为两条鱼各写一次共享点，实得 %+v", d.sharedPointWrites)
+	}
+	if len(d.sharedPointWrites[1]) != 1 || d.sharedPointWrites[1][0].Radius != 8 {
+		t.Fatalf("复制共享点半径应夹到地图半宽 8，实得 %+v", d.sharedPointWrites[1])
 	}
 }

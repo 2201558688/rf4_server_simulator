@@ -457,6 +457,9 @@ func (sv *Service) recomputeGroupShared(ctx context.Context, loc, group, actor s
 		me := members[i]
 		me.SharedPoints = shared
 		me.NormalizeSharedPoints()
+		// 共享点来自其他鱼的自身热点，可能仍是旧库里的超限半径。派生写入前
+		// 必须按当前地图半宽重新夹取，否则会绕过 SavePaint/SetFixedPoints 的护栏。
+		sv.clampRadiusToMap(ctx, &me)
 		if err := sv.Deps.SetFishPaintSharedPoints(ctx, loc, me.FishKey, me.SharedPoints, actor); err != nil {
 			sv.Deps.Warn("写同科临时热点失败", "loc", loc, "fish", me.FishKey, "err", err)
 			if warnSink != nil {
@@ -601,8 +604,6 @@ func (sv *Service) SavePaint(ctx context.Context, p *FishPaint, actor string) ([
 	if !exists {
 		return nil, nil, bad("未知鱼种: " + p.FishKey)
 	}
-	// 先按地图半宽夹半径：后续落水检查/预算/封顶都基于半径算面积，必须用夹后口径。
-	sv.clampRadiusToMap(ctx, p)
 	old := sv.findPaint(ctx, p.Loc, p.FishKey)
 	var warnings []SaveWarning
 	// 水纹全图查询一次，供本鱼预算归一与两次同科重算共用（海图 94830 格，避免逐成员重查）。
@@ -632,6 +633,16 @@ func (sv *Service) SavePaint(ctx context.Context, p *FishPaint, actor string) ([
 			}
 		}
 	}
+	// 同科临时热点不随前端 JSON 上送：科组没变就继承库里的本鱼副本（含本鱼自己的休眠标记）；
+	// 科组变了则先清空，保存后再按新科组重算。继承必须在夹半径和封顶检查之前，
+	// 否则旧共享点会绕过地图半宽上限，也不进入本次冷格封顶计算。
+	if old != nil && strings.TrimSpace(old.Group) == strings.TrimSpace(p.Group) {
+		p.SharedPoints = old.SharedPoints
+	} else {
+		p.SharedPoints = nil
+	}
+	// 后续落水检查/预算/封顶都基于夹后半径，自身点和继承的共享点必须同批处理。
+	sv.clampRadiusToMap(ctx, p)
 	limit := PaintWeightCap
 	if p.Weight < 1 || p.Weight > limit {
 		return nil, nil, bad("基础权重需在 1–" + strconv.Itoa(limit) + " 之间")
@@ -659,13 +670,6 @@ func (sv *Service) SavePaint(ctx context.Context, p *FishPaint, actor string) ([
 				}
 			}
 		}
-	}
-	// 同科临时热点不随前端 JSON 上送：科组没变就继承库里的本鱼副本（含本鱼自己的休眠标记）；
-	// 科组变了则先清空，保存后再按新科组重算。
-	if old != nil && strings.TrimSpace(old.Group) == strings.TrimSpace(p.Group) {
-		p.SharedPoints = old.SharedPoints
-	} else {
-		p.SharedPoints = nil
 	}
 	// 按「热点面积×倍率 > 活动区面积」自动休眠若干热点，回到预算内并回传提示。
 	// 复用上面那次水纹查询，不再逐成员重查。
