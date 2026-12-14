@@ -5,6 +5,20 @@ import { t, tr } from '../app/i18n.js';
 // 坐标换算与 zones.js 同源：图像像素 = (世界-原点)*scale+offset，Z 轴翻转。
 import { h, api, post, toast, errText, btn, svg, callout, badge, segmented, tabs, dialog, webURL, getToken } from '../app/core.js';
 
+// 会话过期时 core.api 默认会清 token 并强制关闭侧页（leaveSidePages(true)），
+// 编辑器带未保存草稿不能走那条路：所有只读请求改用 apiRead，带 preserveSession
+// 让 core 只抛 401、不清 token；统一在这里触发编辑器自己的过期横幅 + 重新登录入口。
+// 401 回调由 render 注入（横幅/DOM 都在那一层），避免模块顶层持有失效闭包。
+let session401Handler = null;
+const apiRead = async (path, opt) => {
+  try {
+    return await api(path, { ...(opt || {}), preserveSession: true });
+  } catch (e) {
+    if (e && e.status === 401 && session401Handler) session401Handler();
+    throw e;
+  }
+};
+
 // 离开守卫/页面清理的注册方式在两版 core 不同：
 //   - 官方 v0.1.12：由 render() 的 scope 提供 scope.setLeaveGuard / scope.setPageCleanup（不是顶层导出）；
 //   - 1.11 分支：core.js 顶层导出 setLeaveGuard / setPageCleanup。
@@ -36,6 +50,8 @@ const CELL_ABS_MAX = 8192;
 const SIZE = 2048;
 const PALETTE = ['#ff6b6b', '#ff9f43', '#ffd93d', '#6bcB77', '#4d96ff', '#9b59b6', '#00d2d3', '#f368e0', '#a3e635', '#fd7e14', '#20c997', '#e83e8c'];
 const PALETTE_LABEL = [t('admin.ecology.text_000'), t('admin.ecology.text_001'), t('admin.ecology.text_002'), t('admin.ecology.text_003'), t('admin.ecology.text_004'), t('admin.ecology.text_005'), t('admin.ecology.text_006'), t('admin.ecology.text_007'), t('admin.ecology.text_008'), t('admin.ecology.text_009'), t('admin.ecology.text_010'), t('admin.ecology.text_011')];
+// 模式名仅 global/area：深水模式及其阈值字段已随 PR-4 旧模型删除
+// （Validate 只接受 global/area，00116 迁移把旧深水行归一为 global）。
 const MODE_NAME = { global: t('admin.ecology.text_012'), area: t('admin.ecology.text_014') };
 // 水域标记：kind 仅用于数据分组与保存，渲染不再按 kind 分色；颜色深浅表达的是
 // 编辑器绘制刻度（非真实水深，真源见 cast_water_depth.go，仅 level_001_lake）。
@@ -408,7 +424,14 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
   // 会话失效时数据接口全部回落空数组；把它显式挂到地图中央，避免「满屏未配置」被当成本图没数据。
   const sessionBanner = h('div', { class: 'zmap-session-expired' },
     h('b', { text: t('admin.api.session_expired') }),
-    h('span', { text: t('admin.ecology.text_352') }));
+    h('span', { text: t('admin.ecology.text_352') }),
+    // 动态取 loginDialog：与 coreHooks 同理，官方 v0.1.12 的导出集不完全一致，
+    // 静态 import 一个不存在的名字会让整个模块加载失败。
+    h('button', { class: 'btn ghost', type: 'button', onclick: async () => {
+      const core = await import('../app/core.js');
+      if (typeof core.loginDialog === 'function') core.loginDialog({ onDone: () => { void reload(); } });
+      else location.reload();
+    } }, t('admin.shell.login')));
   sessionBanner.hidden = true;
   stage.appendChild(sessionBanner);
   // 映射坐标读数：HUD 坐标（世界米 ÷ 5），放置点位输入框用的就是这两个数。
@@ -1543,6 +1566,8 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
       if (stageRO) { stageRO.disconnect(); stageRO = null; }
       // 编辑态的闪烁计时器必须一起清掉，否则切页后旧实例还在重画。
       if (blinkTimer) { clearInterval(blinkTimer); blinkTimer = null; }
+      // 解绑 401 回调，避免切页后旧实例的 handler 被后续请求误触发。
+      if (session401Handler === markSessionExpired) session401Handler = null;
     });
     // 水域渲染走服务端 depth 蓝渐变，不再做纸图水纹分层（PR-3 只读化后该步骤已移除）。
     img.onload = () => { S.imgOk = true; drawAll(); };
@@ -1612,7 +1637,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
   function ensureInspectCatalog() {
     if (S.baitPage.categories.length) return Promise.resolve();
     if (!inspectCatalogPromise) {
-      inspectCatalogPromise = api('/api/bait/categories').then((d) => {
+      inspectCatalogPromise = apiRead('/api/bait/categories').then((d) => {
         S.baitPage.categories = d.categories || [];
       }).finally(() => { inspectCatalogPromise = null; });
     }
@@ -1642,11 +1667,11 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
         eq.set('bait', ins.bait);
       }
       if (eq.has('fish_key') || eq.has('bait')) {
-        api('/api/fish/hotspot-catch-expect?' + eq.toString())
+        apiRead('/api/fish/hotspot-catch-expect?' + eq.toString())
           .then((d) => { if (expectSeq === ins.expectSeq) { ins.expect = d; ins.expectError = ''; renderInspect(); } })
           .catch((err) => { if (expectSeq === ins.expectSeq) { ins.expect = null; ins.expectError = errText(err); renderInspect(); } });
       }
-      const d = await api(url + q.toString());
+      const d = await apiRead(url + q.toString());
       ins.rows = d.rows || [];
       ins.hour = Number(d.hour) || 0;
       ins.zoneOn = !!d.zone_on;
@@ -1973,6 +1998,9 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
     sessionBanner.hidden = false;
     updateSideStats();
   }
+  // 只读请求拿到 401 时 core 不再清 token/关侧页；由 apiRead 统一回调这里，
+  // 保留当前 DOM 与草稿，只把横幅和重新登录按钮显示出来。
+  session401Handler = markSessionExpired;
   function updateSideStats() {
     if (!statsEl) return;
     if (sessionExpired) {
@@ -2272,7 +2300,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
   // lure_ok = diet.lure≥0.30）。这是静态原始数据，编辑器只读，不回写。
   async function loadHabitLayers() {
     try {
-      const res = await api('/api/bait/prefs?limit=2000');
+      const res = await apiRead('/api/bait/prefs?limit=2000');
       const rows = (res && (res.rows || res)) || [];
       S.habitLayer = new Map();
       S.lureOk = new Map();
@@ -2382,7 +2410,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
   async function loadHotspots() {
     S.spotMethod.clear();
     try {
-      const d = await api('/api/fish/hotspots?loc=' + encodeURIComponent(loc));
+      const d = await apiRead('/api/fish/hotspots?loc=' + encodeURIComponent(loc));
       for (const row of (d.rows || [])) {
         if (row.method) S.spotMethod.set(row.fish_key, String(row.method));
       }
@@ -2399,7 +2427,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
     renderGauge();
     try {
       // 大图（挪威海约 4.8 MB / 9.4 万格）传输+解析在慢机器上可能超过默认 30s。
-      const d = await api('/api/fish/water?loc=' + encodeURIComponent(loc), { timeoutMs: 120000 });
+      const d = await apiRead('/api/fish/water?loc=' + encodeURIComponent(loc), { timeoutMs: 120000 });
       if (seq !== waterLoadSeq) return;
       S.water.clear();
       for (const c of (d.rows || [])) S.water.set(cellKey(c.gx, c.gz), { kind: c.kind, depth: c.depth, band: Number.isInteger(c.band) ? c.band : -1 });
@@ -2421,7 +2449,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
       // 保存后回读服务端 max_depth：本地 cells 可能含未保存的画笔默认 20 m，
       // 直接拿它当尺子上限会把只有几米深的图显示成几十米。
       try {
-        const fresh = await api('/api/fish/water?loc=' + encodeURIComponent(loc), { timeoutMs: 120000 });
+        const fresh = await apiRead('/api/fish/water?loc=' + encodeURIComponent(loc), { timeoutMs: 120000 });
         S.mapMaxDepth = Number(fresh && fresh.max_depth) > 0 ? Number(fresh.max_depth) : 0;
       } catch (e) { S.mapMaxDepth = 0; }
       gaugeTickKey = '';
@@ -2445,7 +2473,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
           await flushAutoSave();
           const res = await post('/api/fish/paint/group', { loc, fish_key: key, group: name });
           await reload();
-          const d = await api('/api/fish/paint/boosts?loc=' + encodeURIComponent(loc)).catch(() => ({ rows: {} }));
+          const d = await apiRead('/api/fish/paint/boosts?loc=' + encodeURIComponent(loc)).catch(() => ({ rows: {} }));
           S.boosts = d && d.rows ? d.rows : {};
           refreshProps(); refreshList(); refreshInspectIfOpen(); drawAll();
           applySleptNotice(res && res.slept);
@@ -2549,7 +2577,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
       if (bp.q) q.set('q', bp.q);
       bp.loading = true; drawBaitList();
       try {
-        const d = await api('/api/bait/items?' + q.toString());
+        const d = await apiRead('/api/bait/items?' + q.toString());
         bp.items = d.rows || [];
       } catch (e) { toast(errText(e), 'bad'); bp.items = []; }
       bp.loading = false; drawBaitList();
@@ -2611,7 +2639,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
           try {
             await post('/api/tunables', { key: 'fish_hotspot_boost_base', value: String(v) });
             S.boostBase = v;
-            const d = await api('/api/fish/paint/boosts?loc=' + encodeURIComponent(loc)).catch(() => ({ rows: {} }));
+            const d = await apiRead('/api/fish/paint/boosts?loc=' + encodeURIComponent(loc)).catch(() => ({ rows: {} }));
             S.boosts = d && d.rows ? d.rows : {};
             refreshProps(); refreshInspectIfOpen();
             toast(t('admin.ecology.text_337', { v0: v }));
@@ -2625,7 +2653,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
           const v = Number(e.target.value) || 0;
           try {
             await post('/api/fish/paint/rarity', { loc, fish_key: key, rarity: v });
-            const d = await api('/api/fish/paint/boosts?loc=' + encodeURIComponent(loc)).catch(() => ({ rows: {} }));
+            const d = await apiRead('/api/fish/paint/boosts?loc=' + encodeURIComponent(loc)).catch(() => ({ rows: {} }));
             S.boosts = d && d.rows ? d.rows : {};
             refreshProps(); refreshInspectIfOpen();
             toast(t('admin.ecology.text_346', { v0: v === 0 ? t('admin.ecology.text_342') : t(RARITY_LABEL_KEY[v]) }));
@@ -2660,7 +2688,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
       const boostInput = h('input', { class: 'input num', readonly: true, tabindex: -1, value: '1' });
       // 无激活热点时默认倍率显示 1；一旦有激活热点就回读真源显示真实倍率（基础值÷昼夜和）。
       const syncBoostValue = () => {
-        api('/api/fish/paint/boost?loc=' + encodeURIComponent(loc) + '&fish_key=' + encodeURIComponent(key))
+        apiRead('/api/fish/paint/boost?loc=' + encodeURIComponent(loc) + '&fish_key=' + encodeURIComponent(key))
           .then((d) => {
             let m = Number(d && d.boost);
             const src = String((d && d.source) || '');
@@ -2859,7 +2887,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
     const exportBtn = btn(t('admin.ecology.text_253'), async () => {
       try {
         const url = (isWater ? '/api/fish/water/export?loc=' : '/api/fish/paint/export?loc=') + encodeURIComponent(loc);
-        const res = await api(url);
+        const res = await apiRead(url);
         toast(t('admin.ecology.text_254', { v0: res.file, v1: res.path }));
       } catch (err) { toast(errText(err), 'bad'); }
     }, 'sm', { title: t('admin.ecology.text_255') });
@@ -2997,9 +3025,9 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
       }
     };
     const [data, boostData, tunableData] = await Promise.all([
-      api('/api/fish/paint?loc=' + encodeURIComponent(loc)).catch((e) => { onLoadErr(e); return { rows: [] }; }),
-      api('/api/fish/paint/boosts?loc=' + encodeURIComponent(loc)).catch((e) => { onLoadErr(e); return { rows: {} }; }),
-      api('/api/tunables').catch(() => ({})),
+      apiRead('/api/fish/paint?loc=' + encodeURIComponent(loc)).catch((e) => { onLoadErr(e); return { rows: [] }; }),
+      apiRead('/api/fish/paint/boosts?loc=' + encodeURIComponent(loc)).catch((e) => { onLoadErr(e); return { rows: {} }; }),
+      apiRead('/api/tunables').catch(() => ({})),
     ]);
     S.boosts = boostData && boostData.rows ? boostData.rows : {};
     S.boostBase = Math.max(1, Number(tunableData && tunableData.fish_hotspot_boost_base) || BOOST_BASE_DEFAULT);
@@ -3027,6 +3055,8 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
         // 编辑都会把全库鱼全量回写——只改几条鱼却批量固化浅水档就是这么来的。
         touched: false, persisted: true,
         group: p.group || '', zoneEnabled, depthBands, prefDepth: Number(p.zone_pref_depth) || 0,
+        // 深水模式及其阈值字段已随 PR-4 旧模型删除（00116 把旧深水行归一为
+        // global），不再从后端读该字段；保留 apiRead/401 草稿保护来自 #751。
         hotspots: Array.isArray(p.zone_fixed_points) ? p.zone_fixed_points.map((f) => readHotspot(f, p.fish_key)) : [],
         // 同科临时热点：按正常热点参与面积/预算/折算，移出同科由后端自动清空。
         sharedHotspots: Array.isArray(p.zone_shared_points) ? p.zone_shared_points.map((f) => readHotspot(f, p.fish_key)) : [] });

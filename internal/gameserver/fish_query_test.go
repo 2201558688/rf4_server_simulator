@@ -355,3 +355,70 @@ func TestFishQueryContactDoesNotTakeItems(t *testing.T) {
 		t.Fatalf("assistant took player items: qty=%d err=%v", qty, err)
 	}
 }
+
+func TestFishQueryReplyReadOnDetail(t *testing.T) {
+	const uid int64 = 1000001
+	env := newDLineTestEnv(t, uid)
+	insert := func(owner, sender int64) int64 {
+		t.Helper()
+		id, err := env.db.MailInsert(t.Context(), owner, sender, 0, "点位", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	first, second := insert(uid, fishQueryContactUID), insert(uid, fishQueryContactUID)
+	gear := insert(uid, gearAssistantUID)
+	pending := insert(uid, fishQueryContactUID)
+	player := insert(uid, uid+1)
+	foreign := insert(uid+1, fishQueryContactUID)
+	attachment := insert(uid, fishQueryContactUID)
+	if _, err := env.db.SQL.Exec("UPDATE mail SET items_json='[]' WHERE id=?", attachment); err != nil {
+		t.Fatal(err)
+	}
+	// kind 与附件快照是两条独立过滤条件：任一成立都必须保持未读，
+	// 否则读一眼详情就会把还没领取的附件藏掉。
+	kindOnly := insert(uid, fishQueryContactUID)
+	if _, err := env.db.SQL.Exec("UPDATE mail SET kind=1 WHERE id=?", kindOnly); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := insert(uid, gearAssistantUID)
+	if _, err := env.db.SQL.Exec("UPDATE mail SET attachment_snapshot_version=1 WHERE id=?", snapshot); err != nil {
+		t.Fatal(err)
+	}
+	unread := func(want int) {
+		t.Helper()
+		list := env.invoke(t, 19, 6, proto.Args524())
+		info := env.invoke(t, 19, 5, proto.Args524())
+		if len(list.Items) != want || info.Fields[0].U32() != uint32(want) {
+			t.Fatalf("未读列表 %d，计数 %d，期望 %d", len(list.Items), info.Fields[0].U32(), want)
+		}
+	}
+	unread(8)
+	for range 2 {
+		details := env.invoke(t, 19, 7, proto.Args524(proto.GuidArr([]string{
+			mailIDToGUID(first), mailIDToGUID(second), mailIDToGUID(gear), mailIDToGUID(player),
+			mailIDToGUID(attachment), mailIDToGUID(kindOnly), mailIDToGUID(snapshot), mailIDToGUID(foreign),
+		})))
+		if len(details.Items) != 7 || details.Items[0].Fields[0].StrOr() != "点位" {
+			t.Fatalf("邮件详情异常: %+v", details)
+		}
+		unread(5)
+	}
+	for _, id := range []int64{pending, player, attachment, kindOnly, snapshot, foreign} {
+		owner := uid
+		if id == foreign {
+			owner++
+		}
+		m, err := env.db.MailGet(t.Context(), owner, id)
+		if err != nil || m.Read != 0 {
+			t.Fatalf("不应置读 %d: %+v, %v", id, m, err)
+		}
+	}
+	for _, id := range []int64{first, second, gear} {
+		m, err := env.db.MailGet(t.Context(), uid, id)
+		if err != nil || m.Read != 1 {
+			t.Fatalf("应置读 %d: %+v, %v", id, m, err)
+		}
+	}
+}

@@ -13,7 +13,7 @@ const settings = { bite_probability: 1, bite_delay_fixed: 0, bite_delay_scale: 1
 const baitName = '原始饵名', groupName = '玩家原始分组';
 const rawText = [fish.name_zh, baitName, groupName];
 
-async function open(browser, language, t) {
+async function open(browser, language, t, paintRows, unauthorizedRead) {
   const context = await browser.newContext({ viewport: { width: 1600, height: 1100 }, reducedMotion: 'reduce' });
   t.after(() => context.close());
   const page = await context.newPage(), writes = [], errors = [], queries = [], pointQueries = [], unexpected = [];
@@ -36,6 +36,7 @@ async function open(browser, language, t) {
       return route.fulfill({ json: { ok: true, cells: 0, slept: [], warnings: [], points: [] } });
     }
     if (name === '/api/fixture-error') return route.fulfill({ status: 400, json: { error: '热点倍率上限 4.25：再高会让非热点格权重低于 1，请减少热点格或扩大活动区' } });
+    if (unauthorizedRead && name === unauthorizedRead) return route.fulfill({ status: 401, json: { error_key: 'admin.api.session_expired' } });
     if (name.startsWith('/api/fish/') && url.searchParams.has('loc')) {
       queries.push(url.searchParams.get('loc'));
       if (['/api/fish/bait-drop-weights', '/api/fish/fish-bait-ranks', '/api/fish/hotspot-catch-expect'].includes(name)) {
@@ -47,7 +48,7 @@ async function open(browser, language, t) {
       '/api/me': { username: 'fixture-admin' }, '/api/dashboard': {}, '/api/tunables': {},
       '/api/fish/areas': [{ loc, fish_count: 1, map_kind: 'grid', calibration, texture: 'maps/fixture.svg' }],
       '/api/fish/config': { area: loc, fish: [fish], setting: settings },
-      '/api/fish/paint': { rows: [{ loc, fish_key: fish.fish_key, mode: 'area', weight: 20, color: '#ff6b6b', zone_depth_bands: [[1, 20]], zone_pref_depth: 8, zone_fixed_points: [{ x: 20, z: 20, gx: 0, gz: 0, radius: 8, shape: 'round', active: true }], zone_enabled: true, group: groupName }] },
+      '/api/fish/paint': { rows: paintRows || [{ loc, fish_key: fish.fish_key, mode: 'area', weight: 20, color: '#ff6b6b', zone_depth_bands: [[1, 20]], zone_pref_depth: 8, zone_fixed_points: [{ x: 20, z: 20, gx: 0, gz: 0, radius: 8, shape: 'round', active: true }], zone_enabled: true, group: groupName }] },
       '/api/fish/paint/boosts': { rows: {} },
       // 鱼情查询会拒绝非水域格；测试点击地图中心，覆盖整张图避免落点漂移导致浮框打不开。
       '/api/fish/water': { rows: Array.from({ length: 80 * 80 }, (_, i) => ({ gx: i % 80, gz: Math.floor(i / 80), kind: 'pond', depth: 137 })) },
@@ -198,4 +199,23 @@ test('ecology edits preserve canonical identities and user group names in anothe
   await clickMap(page);
   assert.equal(writes.filter((w) => w.path === '/api/fish/water').length, 0);
   await assertLocalizedUI(page, rawText);
+});
+
+// PR-4 终态：深水模式及阈值字段已随旧涂色模型删除（Validate 只接受
+// global/area，00116 迁移把旧深水行归一为 global），故 #751 的 deep round-trip
+// 用例在本分支不适用；只读 401 草稿保护用例继续保留。
+
+// P2 回归：只读接口 401 不能让 core 清 token 关掉侧页吞掉草稿；
+// 编辑器应保留 DOM、显示过期横幅并提供重新登录按钮。
+test('read-only 401 keeps the editor side page and shows re-login', async t => {
+  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
+  t.after(() => browser.close());
+  const { page } = await open(browser, 'zh', t, undefined, '/api/fish/paint/boosts');
+  // 编辑器整页保留（core 没清 token / 没强制跳登录页）。
+  assert.equal(await page.locator('.eco-zmap').count(), 1, '编辑器 DOM 不应被 401 拆掉');
+  assert.equal(await page.evaluate(() => localStorage.getItem('rf4_admin_token')), 'fixture-token', 'token 不应被只读 401 清掉');
+  // 过期横幅可见，并带重新登录按钮。
+  await page.locator('.zmap-session-expired').waitFor({ state: 'visible' });
+  assert.match(await page.locator('.zmap-session-expired').innerText(), /登录|sign|Вход/i);
+  assert.equal(await page.locator('.zmap-session-expired button').count(), 1, '横幅应提供重新登录入口');
 });

@@ -187,7 +187,7 @@ func (p *FishPaint) Validate() error {
 	if len(p.Color) > 32 {
 		return fmt.Errorf("颜色值过长")
 	}
-	// 区域鱼的活动区只由深度带表达；旧涂格与 deep/DeepMinM 模式已删除。
+	// 区域鱼的活动区只由深度带表达；旧涂格与深水模式字段已删除。
 	if p.Mode == "area" && len(p.DepthBands) == 0 {
 		return fmt.Errorf("区域模式必须配置水深活动带")
 	}
