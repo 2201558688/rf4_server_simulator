@@ -658,9 +658,17 @@ func hWorkshopList(ctx *Ctx) ([]byte, bool) {
 	if err != nil {
 		rows = nil
 	}
+	pending, err := ctx.Sess.workshopKeys(cctx)
+	if err != nil {
+		return nil, false
+	}
 	out := proto.Args(proto.S("144"))
 	for _, r := range rows {
-		slots := workshopSlots(srv.repairPartsOf(cctx, r))
+		// 在修时由物品树上的计时对象展示进度，避免同时标出待修零件。
+		var slots []uint32
+		if !pending[r.GUID] {
+			slots = workshopSlots(srv.repairPartsOf(cctx, r))
+		}
 		// f1 是完好度（1.0=全新）：客户端实测值为 0.9999x~1.0，不是磨损百分比，
 		// 发 1-durability 会把满耐久物品报成 0% 完好度，修理报价随之算错。
 		// 21/1 样本的 f2 固定为 4，与零件数无关。
@@ -809,7 +817,7 @@ func priceObj(silver, gold int64) *proto.Value {
 
 // partAlternatives 构造某零件的可替换件工单列表（官方 21/2 的 f5，hpopgbjohpk[]）。
 //
-// 官方每条工单：{新件 systemID, 旧件折抵价, 新件价格, 工时(分钟)}。
+// 官方每条工单：{新件 systemID, 旧件折抵价, 新件价格, 工时(游戏小时)}。
 // 兼容件来源：同品类（官方 UI 上"有 N 种可选的变体"就是这里的条目数）。
 // compatParts 读取 data/compat_parts.json 的精确兼容表：
 // {"轮子systemID": {"9": ["reef_fb_cnvEG70", ...]}}
@@ -909,7 +917,7 @@ func (s *Server) partAlternatives(ctx context.Context, reelItemID string, part r
 			0: proto.StrVal(itemID),
 			1: comp,
 			2: price,
-			3: proto.U32(2),
+			3: proto.U32(workshopLineHours),
 		}))
 	}
 	addJob(def.ItemID)
@@ -1135,7 +1143,12 @@ func hWorkshopDiag(ctx *Ctx) ([]byte, bool) {
 		guid = "00000000000000000000000000000000"
 	}
 	comps := proto.Args(proto.S("143")) // 元素类 hlopebmchhp(poolccanfhd, type_id 504) 的 args code
-	if row, rerr := srv.DB.GetItemByGUID(cctx, guid); rerr == nil && row != nil {
+	_, err := ctx.Sess.workshopPending(ctx, guid)
+	if err != nil {
+		return nil, false
+	}
+	// 保留在修装备的诊断行和原始磨损，重复付款由 workshopOrder 拦截。
+	if row, rerr := srv.DB.GetItemByGUID(cctx, guid); rerr == nil && row != nil && row.UID == ctx.Sess.Userid {
 		book, priceErr := srv.workshopPrices(cctx)
 		if priceErr != nil {
 			ctx.Log.Warn("工坊价目读取失败", "err", priceErr)
@@ -1206,7 +1219,7 @@ func workshopQuoteMatches(clientCost, serverCost int64) bool {
 	return delta <= tolerance
 }
 
-// hWorkshopOrder 处理 21/4：确认所选零件、扣费并返回更新后的物品树。
+// hWorkshopOrder 处理 21/4：扣费并登记工单，到期前仍返回原装备。
 //
 // 官方请求结构（抓包确认）：
 //
@@ -1270,6 +1283,12 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 	row, err := srv.DB.GetItemByGUID(cctx, itemGUID)
 	if err != nil || row == nil || row.UID != ctx.Sess.Userid {
 		return nil, false
+	}
+	if pending, err := ctx.Sess.workshopPending(ctx, row.GUID); err != nil {
+		ctx.Log.Warn("工坊读取工单失败", "err", err)
+		return nil, false
+	} else if pending {
+		return workshopCurrentItem(ctx, row, nil, 0)
 	}
 	fields, ferr := FieldsFromJSON(row.FieldsJSON)
 	if ferr != nil {
@@ -1534,61 +1553,7 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 		body, err := proto.EncodeValue(out, ctx.Sess.Table())
 		return body, err == nil
 	}
-	tx, terr := beginEconomyTx(cctx, srv.DB)
-	if terr != nil {
-		ctx.Log.Warn("工坊换件：事务启动失败", "guid", shortGUID(row.GUID), "err", terr)
-		return nil, false
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tx.Rollback()
-		}
-	}()
-	silverDelta, goldDelta := -costSilver, int64(0)
-	if useGold {
-		silverDelta, goldDelta = 0, -costGold
-	}
-	if err := applyWalletTx(cctx, tx, ctx.Sess.Userid, silverDelta, goldDelta,
-		"workshop_part", "", itemGUID, ""); err != nil {
-		ctx.Log.Warn("工坊换件：扣费失败", "guid", shortGUID(row.GUID), "err", err)
-		return nil, false
-	}
-	if err := srv.DB.UpdateItemFieldsTx(cctx, tx, row.GUID, fj, row.Qty,
-		newDurability, row.Workmanship, row.RigGUID); err != nil {
-		ctx.Log.Warn("工坊换件：物品写库失败", "guid", shortGUID(row.GUID), "err", err)
-		return nil, false
-	}
-	if preparedPerf != nil {
-		if err := srv.DB.UpsertReelPerformanceTx(cctx, tx, *preparedPerf); err != nil {
-			ctx.Log.Warn("工坊换件：轮子物理参数保存失败", "guid", shortGUID(row.GUID), "err", err)
-			return nil, false
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		ctx.Log.Warn("工坊换件：事务提交失败", "guid", shortGUID(row.GUID), "err", err)
-		return nil, false
-	}
-	committed = true
-	row.FieldsJSON = fj
-	row.Durability = newDurability
-	out, terr := srv.ItemToTree(cctx, row)
-	if terr != nil {
-		return nil, false
-	}
-	bodyOut, berr := proto.EncodeValue(out, ctx.Sess.Table())
-	if berr != nil {
-		return nil, false
-	}
-	// 先确认，再推更新版本的装备及余额，避免客户端忽略同版本缓存更新。
-	ctx.AfterResponse(func() {
-		bumpCreatedTicks(out.Fields, out.Class)
-		ctx.Sess.Push(4, 22, proto.Args(proto.S("61"), out))
-		ctx.Sess.Push2_1()
-	})
-	ctx.Log.Info("21/4 工坊换件完成", "item", row.ItemID, "guid", shortGUID(row.GUID),
-		"parts", len(orders), "client", clientCost, "silver", costSilver, "gold", costGold)
-	return bodyOut, true
+	return queueWorkshop(ctx, row, &snapshot, preparedPerf, len(orders), costSilver, costGold, useGold)
 }
 
 // hWorkshopRepair 构造 21/3 银币修理或 21/4 金币修理处理器。

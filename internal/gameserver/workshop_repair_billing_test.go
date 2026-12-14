@@ -268,7 +268,11 @@ func runWorkshopOrderViaDispatch(t *testing.T, srv *Server, req *proto.Value) (b
 	if err != nil {
 		t.Fatalf("读余额失败: %v", err)
 	}
-	body, ok := h(&Ctx{Sess: newProbeSess(srv), Main: 21, Sub: 4, Tree: req, DecodeOK: true, Log: logging.Discard()})
+	c := &Ctx{Sess: newProbeSess(srv), Main: 21, Sub: 4, Tree: req, DecodeOK: true, Log: logging.Discard()}
+	body, ok := h(c)
+	if ok {
+		advanceWorkshopTest(t, c)
+	}
 	after, err := srv.DB.GetProfile(ctx, uid)
 	if err != nil {
 		t.Fatalf("读余额失败: %v", err)
