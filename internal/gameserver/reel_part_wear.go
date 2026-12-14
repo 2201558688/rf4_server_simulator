@@ -148,6 +148,7 @@ func (s *Server) projectLegacyReelBreak(ctx context.Context, it *store.Item, fie
 		}
 	}
 	setReelChildDurability(gear, 0)
+	setWireFloat(fields, it.WireClass, fieldIdxByCS(it.WireClass, csStrength), 0)
 }
 
 // reelChildDurability 读零件子实例的剩余耐久。字段缺失与 FLOAT 的 0 都按满耐久

@@ -241,8 +241,18 @@ func (s *Server) logMissingRodPhysics(rodItemID string, def *store.ItemDef) {
 		"max_load_kg", power, "length_m", length)
 }
 
-// reelBreakStrength 只用轴承磨损折算炸轮强度。缺少规格时取出厂额定泄力，
-// 避免已磨损的摩擦片、齿轮或电机性能改变炸轮门槛。
+// reelMechanismStrength 按在用主动齿轮的实际磨损折算额定强度。
+// 社区实测模型中 70% 的额定值受磨损影响。已损坏的齿轮不能继续承力。
+// 缺件或缺耐久由 reelChildDurability 按满值处理，不能拿轮体综合磨损代替。
+func reelMechanismStrength(rated float64, fields []proto.Field) float64 {
+	life := reelChildDurability(reelMechanism(fields))
+	if life <= 0 {
+		return 0
+	}
+	return rated * (1 - 0.7*(1-life))
+}
+
+// reelBreakStrength 缺少规格时取出厂额定泄力，避免摩擦片或电机改变炸轮门槛。
 func (s *Server) reelBreakStrength(ctx context.Context, row *store.Item, fields []proto.Field) (float64, bool) {
 	base, ok := reelRootSpec(row.ItemID)
 	if !ok {
@@ -257,8 +267,7 @@ func (s *Server) reelBreakStrength(ctx context.Context, row *store.Item, fields 
 			return 0, false
 		}
 	}
-	bearing, _, _, _ := s.selectedReelPart(ctx, fields, reelPartCatBearing)
-	return base * reelChildDurability(bearing), true
+	return reelMechanismStrength(base, fields), true
 }
 
 func lineStrengthKg(def *store.ItemDef) float64 { return itemDefF32(def, gearAttrMaxLoad) }
@@ -673,23 +682,22 @@ func (s *Server) loadGearSpec(ctx context.Context, ids rigGearIDs) gearPhysicsSp
 	return spec
 }
 
-// reelLockedDragForSpec 给搏鱼与抛投裁决取渔轮此刻的锁轮承力：优先读实例（已磨损的摩擦片
-// 与当前零件耐久），读不到才退回定义口径。规格表收录的轮子按 机构强度 × 本体耐久
-// （实例缺失时拿不到轴承子件耐久，用本体耐久作代理）；未收录轮子回退旧公式。
-// 定义值不反映磨损，直接用它会留下"摩擦片磨了但力度上限不动"的两套数字，满红不爆只修好一半。
+// reelLockedDragForSpec 实例存在时保留零承力。缺失实例时收录型号按完好齿轮估算，
+// 已知损坏的轮子仍不可用。未收录型号沿用基础制动力回退。
 func (s *Server) reelLockedDragForSpec(ctx context.Context, ids rigGearIDs, def *store.ItemDef) float64 {
 	if strings.TrimSpace(ids.Reel) == "" {
 		return 0
 	}
 	if ids.ReelGUID != "" {
 		if row, err := s.DB.GetItemByGUID(ctx, ids.ReelGUID); err == nil && row != nil {
-			if locked := s.reelLockedDragFromRow(ctx, row); locked > 0 {
-				return locked
-			}
+			return s.reelLockedDragFromRow(ctx, row)
 		}
 	}
 	if spec := reelMechStrengthKg(def); spec > 0 {
-		return spec * clampUnit(ids.ReelDurability)
+		if ids.ReelDurability <= 0 {
+			return 0
+		}
+		return spec
 	}
 	return reelDragMaxKg(def) * reelLockMultiplier(ids.ReelDurability)
 }

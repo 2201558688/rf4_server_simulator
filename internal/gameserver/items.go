@@ -606,9 +606,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
 	if err != nil || def == nil {
 		return changed
 	}
-	// 渔轮顶部 f0 是客户端的受力/力度上限，不是传动比。优先使用当前
-	// 安装的摩擦片制动力，缺失时才回退到出厂摩擦片；传动比只在齿轮
-	// 子件自己的强度字段里出现，不能污染母轮上限。
+	// 渔轮根强度按主动齿轮耐久计算。传动比和摩擦片制动力各自留在对应子件。
 	if class == "dgjinoebdop" {
 		if s.canonicalizeReelStrength(ctx, it, fields) {
 			changed = true
@@ -705,7 +703,7 @@ func (s *Server) canonicalizeNestedItemPhysicalFields(ctx context.Context, class
 		if err != nil || def == nil {
 			continue
 		}
-		// 手把节与轴承的显式 0 表示已经磨尽，只有字段缺失才按满耐久初始化；
+		// 手把节与主动齿轮的显式 0 表示已经磨尽，只有字段缺失才按满耐久初始化；
 		// 轮子其他子件同理（轮体 0 也是真的磨完）。竿坯/导环仍按旧口径用母件耐久补齐。
 		if si := fieldIdxByCS(obj.Class, csDurability); si >= 0 && si < len(obj.Fields) {
 			raw := obj.Fields[si].Num
@@ -713,7 +711,7 @@ func (s *Server) canonicalizeNestedItemPhysicalFields(ctx context.Context, class
 			if class == "dgjinoebdop" || def.Category == reelPartCatRodHandle {
 				missing = raw == nil
 			}
-			if def.Category == reelPartCatRodHandle || def.Category == reelPartCatBearing {
+			if def.Category == reelPartCatRodHandle || def.Category == reelPartCatBearing || def.Category == reelPartCatGear {
 				initial = 1
 			}
 			if missing && setWireFloat(obj.Fields, obj.Class, si, initial) {
@@ -777,11 +775,8 @@ func canonicalizeNestedItemContainers(class string, fields []proto.Field) bool {
 // canonicalizeReelStrength updates only the reel root scale, leaving installed
 // parts untouched. FieldsJSON must describe the currently selected parts.
 //
-// 轮根（nlmnpekipjc/csStrength）官方语义是"出厂满耐久轮身强度"规格，与摩擦片
-// 拖力是两个独立字段（官方 4/22 实抓：轮根 126.35 = 规格表 127.94 × 轴承耐久
-// 0.98779，比值 2.2~3.6× 摩擦片）。轮根规格表命中的轮子按
-// root_spec × 轴承子件耐久 下发；摩擦片磨损只写摩擦片字段（147 子件 f0），
-// 不再污染轮根。未收录时按定义额定泄力折算。
+// 轮根（csStrength）与服务端炸轮判定共用当前主动齿轮强度。
+// 摩擦片当前制动力独立写入子件，未收录型号的额定值取自静态定义。
 func (s *Server) canonicalizeReelStrength(ctx context.Context, it *store.Item, fields []proto.Field) bool {
 	if it == nil || it.WireClass != "dgjinoebdop" {
 		return false

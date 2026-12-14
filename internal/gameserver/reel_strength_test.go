@@ -1,11 +1,5 @@
 package gameserver
 
-// 轮根规格表回归：轮根（nlmnpekipjc）官方语义 = 出厂满耐久轮身强度，按
-// root_spec × 轴承子件耐久 下发；摩擦片磨损只写摩擦片字段。
-// 官方 4/22 实抓锚点（详见 reel_strength_data.go 注释）：
-//   Turion SW 30000: 127.94 × 0.98779 ≈ 126.35
-//   Tagara II 6000:  45.89 × 0.9756  ≈ 44.77 / 44.42（两颗）
-
 import (
 	"context"
 	"math"
@@ -84,7 +78,7 @@ func TestReelStrengthAnchors(t *testing.T) {
 	}
 }
 
-// TestReelRootUsesStrengthSpec 规格表命中的轮子：轮根 = root_spec（轴承满耐久），
+// TestReelRootUsesStrengthSpec 规格表命中的轮子：轮根 = root_spec（主动齿轮满耐久），
 // 不再是摩擦片值（旧口径 22.7）。
 func TestReelRootUsesStrengthSpec(t *testing.T) {
 	t.Parallel()
@@ -101,9 +95,8 @@ func TestReelRootUsesStrengthSpec(t *testing.T) {
 	}
 }
 
-// TestReelRootScalesWithBearingDurability 轴承耐久下降时轮根按比例下降。
-// 官方锚点：0.98779 → 126.35（Turion SW 30000）。
-func TestReelRootScalesWithBearingDurability(t *testing.T) {
+// TestReelRootScalesWithGearDurability 主动齿轮耐久下降时轮根按磨损率的 70% 衰减。
+func TestReelRootScalesWithGearDurability(t *testing.T) {
 	t.Parallel()
 	srv, db := newRigTestServer(t)
 	reel := mustCreateReel(t, srv, "spin_6043")
@@ -111,14 +104,14 @@ func TestReelRootScalesWithBearingDurability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bearing, _, _, ok := srv.selectedReelPart(context.Background(), fields, reelPartCatBearing)
-	if !ok || bearing == nil {
-		t.Fatal("轮子缺少轴承子件")
+	gear, _, _, ok := srv.selectedReelPart(context.Background(), fields, reelPartCatGear)
+	if !ok || gear == nil {
+		t.Fatal("轮子缺少主动齿轮子件")
 	}
-	if !setReelChildDurability(bearing, 0.5) {
-		t.Fatal("写轴承耐久失败")
+	if !setReelChildDurability(gear, 0.5) {
+		t.Fatal("写主动齿轮耐久失败")
 	}
-	// 落库后再走 canon，保证规格×轴承耐久读取的是持久化状态。
+	// 落库后再走 canon，保证主动齿轮强度读取的是持久化状态。
 	fj, err := FieldsToJSON(fields)
 	if err != nil {
 		t.Fatal(err)
@@ -135,8 +128,8 @@ func TestReelRootScalesWithBearingDurability(t *testing.T) {
 		t.Fatal("canonicalizeReelStrength 未生效")
 	}
 	root := reelRootStrengthForTest(t, fields, row.WireClass)
-	if math.Abs(root-71.2*0.5) > 0.02 {
-		t.Fatalf("轴承 0.5 时轮根=%f，期望 %f", root, 71.2*0.5)
+	if math.Abs(root-71.2*0.65) > 0.02 {
+		t.Fatalf("主动齿轮 0.5 时轮根=%f，期望 %f", root, 71.2*0.65)
 	}
 }
 
@@ -185,9 +178,9 @@ func TestReelRootFallbackForUnlistedReel(t *testing.T) {
 		t.Fatal("未能磨穿摩擦片")
 	}
 	row.Durability = 0.1
-	if bearing, _, _, found := srv.selectedReelPart(ctx, fields, reelPartCatBearing); found {
-		setReelChildDurability(bearing, 0.5)
-		want *= 0.5
+	if gear, _, _, found := srv.selectedReelPart(ctx, fields, reelPartCatGear); found {
+		setReelChildDurability(gear, 0.5)
+		want *= 0.65
 	}
 	row.FieldsJSON, err = FieldsToJSON(fields)
 	if err != nil {
@@ -201,7 +194,7 @@ func TestReelRootFallbackForUnlistedReel(t *testing.T) {
 }
 
 // TestReelLockedDragMatchesRootSpec 统一后的锁轮承力口径：规格表收录的轮子
-// 锁轮承力 = 规格 × 轴承耐久，与客户端轮根字段同源（机构强度设计，见
+// 锁轮承力 = 规格按主动齿轮磨损折算，与客户端轮根字段同源（机构强度设计，见
 // reel_mech_strength_test.go）；摩擦片基准制动力（1~29 档泄力）不变。
 func TestReelLockedDragMatchesRootSpec(t *testing.T) {
 	t.Parallel()
@@ -217,5 +210,31 @@ func TestReelLockedDragMatchesRootSpec(t *testing.T) {
 	}
 	if math.Abs(perf.LockedDragKg-71.2) > 0.02 {
 		t.Fatalf("锁轮承力=%f，期望机构强度 71.2（旧口径 22.7×1.4=31.8 已废弃）", perf.LockedDragKg)
+	}
+}
+
+func TestReelMechanismMissingLifeAndBrokenGear(t *testing.T) {
+	srv, _ := newRigTestServer(t)
+	reel := mustCreateReel(t, srv, "spin_6043")
+	fields := snapshotFields(t, reel.FieldsJSON)
+	gear := reelMechanism(fields)
+	if gear == nil {
+		t.Fatal("缺少主动齿轮")
+	}
+	reel.Durability = 0.2
+	idx := fieldIdxByCS(gear.Class, csDurability)
+	gear.Fields[idx].Num = nil
+	srv.canonicalizeItemPhysicalFields(t.Context(), reel, fields)
+	if got := reelChildDurability(gear); got != 1 {
+		t.Fatalf("缺失齿轮耐久不应继承综合磨损，得到 %g", got)
+	}
+	for _, tc := range []struct{ life, want float64 }{
+		{1, 100}, {0.9, 93}, {0.5, 65}, {0.01, 30.7}, {0, 0},
+	} {
+		setReelChildDurability(gear, tc.life)
+		srv.canonicalizeItemPhysicalFields(t.Context(), reel, fields)
+		if got := reelMechanismStrength(100, fields); math.Abs(got-tc.want) > 1e-5 {
+			t.Fatalf("主动齿轮耐久 %v 时强度=%v，期望 %v", tc.life, got, tc.want)
+		}
 	}
 }

@@ -63,12 +63,10 @@ func assertReelSnapshot(t *testing.T, srv *Server, guid, gearID string, drag flo
 	if math.IsNaN(expected) || math.IsInf(expected, 0) {
 		t.Fatal("invalid root")
 	}
-	// 新口径：轮根=出厂规格×轴承耐久（规格表收录的轮子），与摩擦片值解耦；
-	// 未收录轮子保持旧语义（轮根=摩擦片值）。drag 参数只断言摩擦片状态。
-	wantRoot := drag
-	if spec, ok := reelRootSpec(row.ItemID); ok {
-		_, _, bearingDur := srv.reelPartStateFromRow(ctx, row, reelPartCatBearing)
-		wantRoot = spec * clampUnit(bearingDur)
+	// 轮根由主动齿轮决定，与摩擦片当前值独立。
+	wantRoot, ok := srv.reelBreakStrength(ctx, row, fields)
+	if !ok {
+		t.Fatal("missing reel strength")
 	}
 	if math.Abs(expected-wantRoot) > 1e-5 {
 		t.Fatalf("root=%g want %g (washer=%g)", expected, wantRoot, drag)
@@ -501,10 +499,10 @@ func TestReelPartSnapshotBatchAndUnrelatedParts(t *testing.T) {
 			if err != nil || end != len(body) {
 				t.Fatalf("response decode: %v", err)
 			}
-			// 新口径：响应里的轮根=规格×轴承耐久（与摩擦片值解耦）。
-			// 本夹具轴承耐久被置 0（受保护状态），轮根按公式应为 0。
-			if got := snapshotFloat(reply.Fields, reply.Class, csStrength); got != 0 {
-				t.Fatalf("response root=%g, want 0（夹具轴承耐久=0）", got)
+			// 主动齿轮已经换新，即使受保护的轴承耐久为零，响应也应显示额定机构强度。
+			rated, listed := reelRootSpec(row.ItemID)
+			if got := snapshotFloat(reply.Fields, reply.Class, csStrength); !listed || math.Abs(got-rated) > 1e-5 {
+				t.Fatalf("response root=%g, want %g", got, rated)
 			}
 			_, replyGear := snapshotPart(t, srv, reply.Fields, 52)
 			if replyGear.ItemID != "rgm_ef_spark10021" {
@@ -574,7 +572,7 @@ func TestReelZeroDragRootPaths(t *testing.T) {
 				}
 			}
 			row := mustItem(t, db, reel.GUID)
-			// 新口径：轮根=出厂规格×轴承耐久，摩擦片磨穿只写摩擦片字段，轮根保持规格。
+			// 新口径：轮根=出厂规格按主动齿轮磨损折算，摩擦片磨穿只写摩擦片字段，轮根保持规格。
 			wantRoot, ok := reelRootSpec("spin_5354")
 			if !ok {
 				t.Fatal("规格表缺 spin_5354")
@@ -651,7 +649,7 @@ func TestReelDragFieldPresenceAndFallback(t *testing.T) {
 			}
 			childBefore := snapshotJSON(t, washer.Fields)
 			srv.canonicalizeReelStrength(ctx, row, fields)
-			// spin_5354 已入规格表：canon 后轮根=规格×轴承耐久（与 washer 状态无关）；
+			// spin_5354 已入规格表：canon 后轮根=规格按主动齿轮磨损折算（与 washer 状态无关）；
 			// washer 存在性/回退语义由 readers（上方）与 old_spinreel 回退用例覆盖。
 			wantRoot, ok := reelRootSpec("spin_5354")
 			if !ok {
@@ -756,7 +754,7 @@ func TestReelDegradePersistsRoot(t *testing.T) {
 				if !wearOut && (force <= 0 || force >= current) {
 					t.Fatalf("intermediate wear missing: %g", force)
 				}
-				// 新口径：轮根=规格×轴承耐久，恒为规格（轴承未动），不跟随摩擦片。
+				// 新口径：轮根=规格按主动齿轮磨损折算，恒为规格（齿轮未动），不跟随摩擦片。
 				if root := snapshotFloat(fields, fresh.WireClass, csStrength); math.Abs(root-specRoot) > 1e-5 {
 					t.Errorf("immediate stored root=%g washer=%g want=%g", root, force, specRoot)
 				}

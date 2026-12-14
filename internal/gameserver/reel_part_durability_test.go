@@ -1,9 +1,5 @@
 package gameserver
 
-// 渔轮零件耐久对承力与手感的作用（spec §4）：轴承效率含轴承耐久、齿轮效率含齿轮耐久，
-// 泄力、锁轮承力与抛投摩擦三处必须同时跟着变；搏鱼裁决用的承力必须和性能表同源，
-// 否则磨了摩擦片或换了旧轴承只改一处，"满红不爆"只修好一半。
-
 import (
 	"context"
 	"math"
@@ -83,7 +79,7 @@ func TestReelPartDurabilityLowersDragAndLockStrength(t *testing.T) {
 		t.Fatalf("搏鱼裁决承力与性能表不同源：裁决 %.6f 性能表 %.6f", got, fresh.LockedDragKg)
 	}
 
-	// 轴承用旧到剩 0.2：摩擦片没动，但泄力、锁轮承力都要降，抛投也更涩。
+	// 轴承用旧到剩 0.2：摩擦片没动，普通泄力下降，机械强度不变，抛投也更涩。
 	setReelPartDurabilityForTest(t, srv, db, ctx, reel.GUID, reelPartCatBearing, 0.2)
 	wornRow, err := db.GetItemByGUID(ctx, reel.GUID)
 	if err != nil || wornRow == nil {
@@ -98,16 +94,14 @@ func TestReelPartDurabilityLowersDragAndLockStrength(t *testing.T) {
 	if math.Abs(worn.BaseDragKg-fresh.BaseDragKg) > 1e-9 {
 		t.Fatalf("摩擦片没动，基础制动力不该变：%.6f -> %.6f", fresh.BaseDragKg, worn.BaseDragKg)
 	}
-	// 泄力与锁轮承力都必须按轴承效率同比降下来。
+	// 轴承磨损仅影响普通泄力与抛投，不应改变机械强度。
 	lost := reelBearingFactor(bearingQuality, wornBearingDur) / reelBearingFactor(bearingQuality, 1)
 	wantDrag := reelDragAtSetting(fresh, defaultReelDragSetting) * lost
 	if got := reelDragAtSetting(worn, defaultReelDragSetting); math.Abs(got-wantDrag) > 1e-9 {
 		t.Fatalf("旧轴承应把泄力压到 %.6f，实得 %.6f", wantDrag, got)
 	}
-	// 统一口径：锁轮承力 = 出厂规格 × 轴承子件耐久（fresh 满轴承 = 规格）。
-	wantLocked := fresh.LockedDragKg * wornBearingDur
-	if math.Abs(worn.LockedDragKg-wantLocked) > 1e-9 {
-		t.Fatalf("旧轴承应把锁轮承力压到 %.6f，实得 %.6f", wantLocked, worn.LockedDragKg)
+	if worn.LockedDragKg != fresh.LockedDragKg {
+		t.Fatalf("轴承不应改变锁轮承力：%.6f -> %.6f", fresh.LockedDragKg, worn.LockedDragKg)
 	}
 	if worn.CastFriction <= fresh.CastFriction {
 		t.Fatalf("旧轴承应让抛投更涩：新轮 %f 旧轮 %f", fresh.CastFriction, worn.CastFriction)
@@ -130,9 +124,15 @@ func TestReelPartDurabilityLowersDragAndLockStrength(t *testing.T) {
 		t.Fatalf("泄力档位不含齿轮效率，不该随齿轮磨损变化：%.6f -> %.6f",
 			reelDragAtSetting(fresh, defaultReelDragSetting), got)
 	}
-	// 统一口径：锁轮承力=规格×轴承耐久，齿轮磨损不再影响锁轮承力
-	// （官方 4/22 实抓：轮根只跟轴承耐久相关，齿轮无相关性的推断被数据否定）。
-	if math.Abs(gwear.LockedDragKg-fresh.LockedDragKg) > 1e-9 {
-		t.Fatalf("齿轮磨损不应改变锁轮承力：%.6f -> %.6f", fresh.LockedDragKg, gwear.LockedDragKg)
+	if gwear.LockedDragKg != 0 {
+		t.Fatalf("主动齿轮损坏后锁轮承力应为零，实得 %.6f", gwear.LockedDragKg)
+	}
+	ids := rigGearIDs{Reel: reel.ItemID, ReelGUID: reel.GUID, ReelDurability: reel.Durability}
+	def, err := srv.itemDefForRow(ctx, reel)
+	if err != nil || def == nil {
+		t.Fatalf("读取轮子定义失败: %v", err)
+	}
+	if got := srv.reelLockedDragForSpec(ctx, ids, def); got != 0 {
+		t.Fatalf("锁轮回退不应恢复损坏的主动齿轮，实得 %.6f", got)
 	}
 }

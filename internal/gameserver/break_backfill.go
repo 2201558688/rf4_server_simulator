@@ -168,8 +168,8 @@ func (s *Server) backfillPartDurability(ctx context.Context, guid string) float6
 		fields, _ := FieldsFromJSON(row.FieldsJSON)
 		return rodHandleDurabilityFromFields(fields)
 	case "dgjinoebdop":
-		_, _, durability := s.reelPartStateFromRow(ctx, row, reelPartCatBearing)
-		return durability
+		fields, _ := FieldsFromJSON(row.FieldsJSON)
+		return reelChildDurability(reelMechanism(fields))
 	}
 	return clampUnit(row.Durability)
 }

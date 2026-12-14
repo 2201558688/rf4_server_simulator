@@ -207,7 +207,7 @@ func TestReelWorkshopStatsSurviveRelogTreeBuild(t *testing.T) {
 	if !ok || gearDef == nil || gearDef.ItemID != "rgm_zmn_jet_jsg-r" {
 		t.Fatalf("重登后齿轮=%v ok=%v，期望保留JSG-R", gearDef, ok)
 	}
-	// 统一口径：重登后轮根=出厂规格×轴承耐久（spin_5354 规格 20.84），
+	// 统一口径：重登后轮根=出厂规格按主动齿轮磨损折算（spin_5354 规格 20.84），
 	// 不能是传动比，也不再跟随摩擦片值。
 	wantStrength, ok := reelRootSpec("spin_5354")
 	if !ok {

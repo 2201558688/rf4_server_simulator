@@ -7,13 +7,13 @@ import (
 
 // 炸轮门槛（17/9 轮侧候选）与锁轮承力（`spec.ReelDragKg`）是两个物理量，
 // 关系按轮型分三类，这三条用例分别钉住：
-//   1. 普通收录轮型：两者相等（都是 root_spec × 轴承耐久）。
+//   1. 普通收录轮型：两者相等（都按主动齿轮磨损折算）。
 //   2. 电轮（elcon_*）：锁轮承力再叠电机容量与 `electric_locked_multiplier`，
 //      炸轮门槛不叠——电轮在锁轮态被泄力钳住，不从 17/9 走炸轮路径。
 //   3. 未收录轮型：炸轮按定义额定泄力折算，摩擦片磨穿时锁轮承力归零而门槛不归零。
 
 // TestReelBreakStrengthMatchesLockedDragOnListedReels 非电轮收录轮型：两者必须相等。
-// 分叉会让轴承磨到一半时，断件候选按一半判、派鱼上限却仍按满值放行。
+// 齿轮磨损一半时，两个入口均应保留 65% 的额定强度。
 func TestReelBreakStrengthMatchesLockedDragOnListedReels(t *testing.T) {
 	srv, db := newRigTestServer(t)
 	ctx := t.Context()
@@ -26,9 +26,9 @@ func TestReelBreakStrengthMatchesLockedDragOnListedReels(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		bearing, _, _, ok := srv.selectedReelPart(ctx, fields, reelPartCatBearing)
-		if !ok || !setReelChildDurability(bearing, 0.5) {
-			t.Fatalf("%s: 设置轴承耐久失败", itemID)
+		gear, _, _, ok := srv.selectedReelPart(ctx, fields, reelPartCatGear)
+		if !ok || !setReelChildDurability(gear, 0.5) {
+			t.Fatalf("%s: 设置主动齿轮耐久失败", itemID)
 		}
 		fj, err := FieldsToJSON(fields)
 		if err != nil {
@@ -47,13 +47,14 @@ func TestReelBreakStrengthMatchesLockedDragOnListedReels(t *testing.T) {
 			t.Fatalf("%s: 炸轮门槛不可用", itemID)
 		}
 		locked := srv.reelLockedDragFromRow(ctx, row)
-		if math.Abs(brk-locked) > 1e-6 {
+		rated, listed := reelRootSpec(itemID)
+		if !listed || math.Abs(brk-rated*0.65) > 1e-6 || math.Abs(brk-locked) > 1e-6 {
 			t.Fatalf("%s: 炸轮门槛 %v 与锁轮承力 %v 分叉", itemID, brk, locked)
 		}
 	}
 }
 
-// TestReelBreakStrengthIgnoresMotorOnElectricReels 电轮：炸轮门槛 = root_spec × 轴承耐久，
+// TestReelBreakStrengthIgnoresMotorOnElectricReels 电轮：炸轮门槛 = root_spec 按主动齿轮磨损折算，
 // 锁轮承力另叠电机口径，两者相差电机倍率。这不是 bug——电轮锁轮态被泄力钳在锁轮承力，
 // 张力到不了 root_spec，所以电轮在锁轮态不会从 17/9 走炸轮。
 func TestReelBreakStrengthIgnoresMotorOnElectricReels(t *testing.T) {
@@ -85,7 +86,7 @@ func TestReelBreakStrengthIgnoresMotorOnElectricReels(t *testing.T) {
 		if locked <= 0 {
 			t.Fatalf("%s: 锁轮承力应>0，实得 %v", itemID, locked)
 		}
-		// 锁轮承力 = 倍率 × min(root_spec × 轴承, 电机容量)。电机容量低于机械承力时它被
+		// 锁轮承力 = 倍率 × min(主动齿轮强度, 电机容量)。电机容量低于机械承力时它被
 		// 电机钳住，因此与炸轮门槛不相等；相等说明口径变回去了，文档需同步更新。
 		if math.Abs(locked-brk) <= 1e-6 {
 			t.Fatalf("%s: 电轮两者不应相等（炸轮 %v / 锁轮 %v），文档口径已变需同步更新", itemID, brk, locked)
@@ -99,7 +100,7 @@ func TestReelBreakStrengthIgnoresMotorOnElectricReels(t *testing.T) {
 }
 
 // TestReelBreakStrengthSurvivesWornWasherOnUnlistedReel 未收录轮型：摩擦片磨穿后
-// 锁轮承力归零（泄力失效），但炸轮门槛只按轴承耐久折算，不能一起归零——否则
+// 锁轮承力归零（泄力失效），但炸轮门槛只按主动齿轮磨损折算，不能一起归零——否则
 // 磨穿摩擦片就让轮子永远炸不掉。
 func TestReelBreakStrengthSurvivesWornWasherOnUnlistedReel(t *testing.T) {
 	srv, db := newRigTestServer(t)
@@ -119,8 +120,8 @@ func TestReelBreakStrengthSurvivesWornWasherOnUnlistedReel(t *testing.T) {
 	if worn, found := srv.degradeFrictionWasherFields(ctx, row, fields, 1); !worn || !found {
 		t.Fatal("未能磨穿摩擦片")
 	}
-	if bearing, _, _, ok := srv.selectedReelPart(ctx, fields, reelPartCatBearing); ok {
-		setReelChildDurability(bearing, 0.5)
+	if gear, _, _, ok := srv.selectedReelPart(ctx, fields, reelPartCatGear); ok {
+		setReelChildDurability(gear, 0.5)
 	}
 	row.FieldsJSON, err = FieldsToJSON(fields)
 	if err != nil {

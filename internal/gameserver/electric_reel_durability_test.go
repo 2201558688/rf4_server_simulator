@@ -133,7 +133,7 @@ func TestElectricReelLockedDragTracksPartChangesWithoutCompounding(t *testing.T)
 			first.LockedDragKg, upgraded.LockedDragKg)
 	}
 
-	// 统一口径：摩擦片数值只作用于 1~29 档泄力，锁轮承力 = 规格×轴承耐久，
+	// 统一口径：摩擦片数值只作用于 1~29 档泄力，锁轮承力 = 规格按主动齿轮磨损折算，
 	// 修改摩擦片不得再影响锁轮值。
 	setElectricWasherDragForTest(t, srv, db, ctx, reelGUID, 10)
 	lowBrake, err := srv.syncReelPerformance(ctx, wearReelRow(t, db, ctx, reelGUID))

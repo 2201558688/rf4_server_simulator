@@ -446,7 +446,7 @@ func TestDBRollHonorsDynamicGearCap(t *testing.T) {
 	}
 }
 
-func TestResolveGearBreakUsesHandleAndBearing(t *testing.T) {
+func TestResolveGearBreakUsesHandleAndDriveGear(t *testing.T) {
 	srv, db := newRigTestServer(t)
 	ctx := t.Context()
 	const uid = int64(1000001)
@@ -462,11 +462,22 @@ func TestResolveGearBreakUsesHandleAndBearing(t *testing.T) {
 	if err := db.UpsertRodSetting(ctx, rod.GUID, reelDragSettingKey, "29"); err != nil {
 		t.Fatal(err)
 	}
+	// 将竿强度放在全新与半磨损的主动齿轮之间，单独磨损轴承不能改变最弱环。
+	def, err := srv.itemDefForRow(ctx, rod)
+	if err != nil || def == nil {
+		t.Fatalf("读取竿定义失败: %v", err)
+	}
+	rated, ok := reelRootSpec(reel.ItemID)
+	if !ok || rodPowerKg(def) <= rated {
+		t.Fatal("夹具需要额定强度大于轮的竿")
+	}
+	mid := rated * 0.8 / rodPowerKg(def)
 	for _, tc := range []struct {
-		handle, bearing float64
-		want            string
+		handle, gear, bearing float64
+		want                  string
 	}{
-		{1, 1, "reel"}, {0, 1, "rod"}, {1, 0, "reel"},
+		{1, 1, 1, "reel"}, {0, 1, 1, "rod"}, {1, 0, 1, "reel"},
+		{mid, 1, 0.25, "rod"}, {mid, 0.5, 1, "reel"}, {mid, 1, 1, "rod"},
 	} {
 		for _, guid := range []string{rod.GUID, reel.GUID} {
 			row, err := db.GetItemByGUID(ctx, guid)
@@ -479,8 +490,10 @@ func TestResolveGearBreakUsesHandleAndBearing(t *testing.T) {
 			}
 			child, dur := tree.Fields[1].Val, tc.handle
 			if guid == reel.GUID {
-				child, _, _, _ = srv.selectedReelPart(ctx, tree.Fields, reelPartCatBearing)
-				dur = tc.bearing
+				bearing, _ := snapshotPart(t, srv, tree.Fields, reelPartCatBearing)
+				setReelChildDurability(bearing, tc.bearing)
+				child = reelMechanism(tree.Fields)
+				dur = tc.gear
 			}
 			if child == nil {
 				t.Fatal("缺少关键部件")
@@ -488,7 +501,7 @@ func TestResolveGearBreakUsesHandleAndBearing(t *testing.T) {
 			setReelChildDurability(child, dur)
 			row.Durability = 0.01
 			srv.canonicalizeItemPhysicalFields(ctx, row, tree.Fields)
-			if got := reelChildDurability(child); got != dur {
+			if got := reelChildDurability(child); math.Abs(got-dur) > 1e-6 {
 				t.Fatalf("子件耐久被覆盖: %v, want %v", got, dur)
 			}
 			fj, err := FieldsToJSON(tree.Fields)
