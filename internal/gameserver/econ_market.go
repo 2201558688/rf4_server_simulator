@@ -786,19 +786,11 @@ func (s *Server) workshopParts(ctx context.Context, it *store.Item, fields []pro
 
 // workshopPartCategories 允许出现在工坊零件列表里的品类。
 // 4 竿柄 / 5 导环 / 7 轴承 / 8 线杯 / 9 摩擦片 / 10 轮油 /
-// 34 摇柄 / 36 竿坯 / 52 齿轮 / 63 电机 / 81 引擎
+// 34 摇柄 / 52 齿轮 / 63 电机 / 81 引擎
 var workshopPartCategories = map[uint32]bool{
 	4: true, 5: true, 7: true, 8: true, 9: true, 10: true,
-	34: true, 36: true, 52: true, 63: true, 81: true,
+	34: true, 52: true, 63: true, 81: true,
 }
-
-// noReplaceCategories 不允许更换型号、只能修复的零件品类。
-// 轴承和线杯在精确兼容表中有合法替代件，不能在这里硬禁用。
-var noReplaceCategories = map[int64]bool{5: true, 36: true}
-
-// rodBlankCategory 竿坯品类：竿类物品的本体槽，21/2 以这一行向客户端报价。
-// 零件订单只有真的修好竿坯时，整竿本体耐久才跟着回满。
-const rodBlankCategory = uint32(36)
 
 func priceObj(silver, gold int64) *proto.Value {
 	return wiregen.MustMakeObj("oifghenlghh", map[int]*proto.Value{
@@ -917,8 +909,8 @@ func (s *Server) partAlternatives(ctx context.Context, reelItemID string, part r
 		// 本体只允许修复，不允许把整只渔轮当作零件替换成另一型号。
 		return out
 	}
-	// 导环/杆坯只允许修复；轮子的轴承和线杯按精确兼容表提供替代型号。
-	if noReplaceCategories[def.Category] {
+	// 导环只允许同型号更换。竿坯不进入可选件列表。
+	if def.Category == reelPartCatGuides {
 		return out
 	}
 	// 轮油是通用保养耗材，不受轮子型号前缀限制。静态库中的各品质油均可
@@ -1248,6 +1240,10 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 				continue
 			}
 			cf := it.Field(0)
+			// 竿坯无法维修或更换。预览和确认都在修改任何部件前拒绝整单。
+			if cf.U32() == uint32(reelPartCatRodBlank) {
+				return nil, false
+			}
 			sf := it.Field(1)
 			if sf.Str == nil || *sf.Str == "" {
 				continue
@@ -1294,7 +1290,6 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 	bodyRepair := false
 	hasPartOrder := false
 	allRepairs := true
-	blankRepaired := false
 	for _, o := range orders {
 		if isReel && o.Cat == uint32(gearCatReel) &&
 			(o.SysID == "" || strings.EqualFold(o.SysID, row.ItemID)) {
@@ -1324,9 +1319,6 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 		if installed := srv.childSystemID(cctx, fields[idx].Val); installed != "" &&
 			strings.EqualFold(installed, o.SysID) {
 			hasRepair = true
-			if o.Cat == rodBlankCategory {
-				blankRepaired = true
-			}
 			ch := fields[idx].Val
 			if didx := fieldIdxByCS(ch.Class, csDurability); didx >= 0 && didx < ch.FieldCount() {
 				old := reelChildDurability(ch)
@@ -1386,9 +1378,6 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 			bumpCreatedTicks(child.Fields, child.Class)
 		}
 		fields[idx].Val = child
-		if o.Cat == rodBlankCategory {
-			blankRepaired = true
-		}
 		ps, pg := rates.line(o.SysID, def.Category, 1, false)
 		if (useGold && pg <= 0) || (!useGold && ps <= 0) {
 			return nil, false
@@ -1503,10 +1492,6 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 		if bodyRepair {
 			newDurability = 1.0
 		}
-	} else if blankRepaired {
-		// 竿类：只有订单真的修了竿坯（本体槽），整竿本体耐久才跟着回满。
-		// 修导环/竿柄不能顺带把本体修满——客户端只为下单的零件报价。
-		newDurability = 1.0
 	}
 	var preparedPerf *store.ReelPerformance
 	snapshot.Durability = newDurability
@@ -1609,6 +1594,10 @@ func hWorkshopRepair(useGold bool) Handler {
 		row, err := srv.DB.GetItemByGUID(cctx, guid)
 		if err != nil || row == nil || row.UID != ctx.Sess.Userid {
 			ctx.Log.Info("修理：物品不存在", "guid", shortGUID(guid))
+			return nil, false
+		}
+		// 旧整件入口直接回满本体，鱼竿只能通过零件订单维修导环、手柄等。
+		if row.WireClass == "cnolibojkao" || row.WireClass == categoryWireClass[reelPartCatRodBlank].Class {
 			return nil, false
 		}
 		// 已完好则不必修理（避免白扣费）：回原物品状态
