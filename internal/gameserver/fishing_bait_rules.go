@@ -11,7 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
+
+	"rf4server/internal/store"
 )
 
 //go:embed fishing_bait_rules.txt
@@ -35,15 +36,6 @@ type fishBaitRule struct {
 }
 
 var fishBaitRules = parseFishBaitRules(fishBaitRuleText)
-
-// ruleVariantRune 把异体字归一到规则表使用的写法。客户端中文名与规则表
-// 之间长期存在「鮟鱇 / 𩽾𩾌」这类同物异写，只差一个码位就会让整条鱼
-// 在严格模式下失去规则（表现为该鱼吃什么都被拒）。
-var ruleVariantRune = map[rune]rune{
-	0x9b9f: 0x29f7e, // 鮟 -> 𩽾
-	0x9c47: 0x29f8c, // 鱇 -> 𩾌
-	0x9c79: 0x9c79,  // 鱹 占位（保留自身）
-}
 
 // lookupFishBaitRule 按鱼名找规则：先精确命中，再退一步去掉结尾的「鱼」
 // 再试（客户端「大西洋鲑」vs 规则「大西洋鲑鱼」、数据库「泥鳅鱼」vs
@@ -79,27 +71,7 @@ const baitTailMinFishSamples = 100
 const legalAlternativeShare = 0.05
 
 func ruleName(s string) string {
-	return strings.Map(func(r rune) rune {
-		switch r {
-		case '\ufeff', '(', ')', '（', '）':
-			return -1
-		case '鯡':
-			return '鲱'
-		case '鮭':
-			return '鲑'
-		case '鰻':
-			return '鳗'
-		case '鳌':
-			return '螯'
-		}
-		if v, ok := ruleVariantRune[r]; ok {
-			return v
-		}
-		if unicode.IsSpace(r) {
-			return -1
-		}
-		return unicode.ToLower(r)
-	}, s)
+	return store.BaitRuleName(s)
 }
 
 // ruleKey 是 matchKey 的“去排版”版本：连字符、下划线、斜杠、逗号、点号、
@@ -444,34 +416,49 @@ func (s *Server) loadRuleBait(ctx context.Context, id string) (ruleBait, bool) {
 	return b, true
 }
 
-func (s *Server) loadFishNames(ctx context.Context) (map[string]string, bool) {
-	names := map[string]string{}
-	// 先取覆盖，再开游标：连接池可能只有一条连接，游标未关时再查询会互相等待。
-	overrides := s.baitOverrides(ctx)
-	rows, err := s.DB.SQL.QueryContext(ctx, `SELECT fish_key,fish_zh FROM loc_wiki_fish
-		UNION SELECT fish_key,name_zh FROM loc_fish`)
+// QueryFish 会先在未指定水域时预热，再用同一份名册逐图判鱼。
+type baitFishNames struct {
+	global map[string]string
+	byLoc  map[string]map[string]string
+}
+
+func (n baitFishNames) at(statLoc, key string) string {
+	if name := n.byLoc[statLoc][key]; name != "" {
+		return name
+	}
+	return n.global[key]
+}
+
+func (s *Server) loadFishNames(ctx context.Context) (baitFishNames, bool) {
+	names := baitFishNames{global: map[string]string{}, byLoc: map[string]map[string]string{}}
+	// 与钓场页一样，非空图鉴名覆盖同水域的渔获名。取名与规则是否启用无关，
+	// 否则停用或重置没有内置规则的鱼后，仍可能绕过图鉴名取到旧名覆盖。
+	rows, err := s.DB.SQL.QueryContext(ctx, `
+		SELECT loc, fish_key, COALESCE(name_zh, '') FROM (
+			SELECT loc, fish_key, name_zh, 0 AS wiki FROM loc_fish
+			UNION ALL
+			SELECT loc, fish_key, fish_zh, 1 FROM loc_wiki_fish
+		) ORDER BY wiki, name_zh`)
 	if err != nil {
 		return names, false
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var key, name string
-		if rows.Scan(&key, &name) == nil {
-			if _, known := lookupFishBaitRule(name); known {
-				names[key] = name
-				continue
-			}
-			if _, known := lookupStrictFishBaitRule(name); known {
-				names[key] = name
-				continue
-			}
-			// 后台新增规则覆盖的鱼种同样参与严格模式判鱼。
-			if _, ok := overrides[ruleName(name)]; ok {
-				names[key] = name
-			}
+		var loc, key, name string
+		if err := rows.Scan(&loc, &key, &name); err != nil {
+			return names, false
 		}
+		name = store.NormalizeBaitFishName(name)
+		if name == "" {
+			continue
+		}
+		if names.byLoc[loc] == nil {
+			names.byLoc[loc] = make(map[string]string)
+		}
+		names.byLoc[loc][key] = name
+		names.global[key] = name
 	}
-	return names, true
+	return names, rows.Err() == nil
 }
 
 func (s *Server) loadLocalBaitEvidence(ctx context.Context, loc, baitID, baitName string) map[string]bool {
@@ -583,7 +570,8 @@ func (s *Server) filterFishBaitSet(loc string, ids []string, keys []string, weig
 			continue
 		}
 		if strictExact {
-			r, ok := lookupStrictFishBaitRule(names[key])
+			// 长短名的严格清单和动作条件可能不同，内置规则沿用全局选名。
+			r, ok := lookupStrictFishBaitRule(names.global[key])
 			if !ok || !ruleConditionAllows(r, c) {
 				continue
 			}
@@ -593,7 +581,7 @@ func (s *Server) filterFishBaitSet(loc string, ids []string, keys []string, weig
 			}
 			continue
 		}
-		r, rot := s.resolveBaitRule(ctx, names[key])
+		r, rot := s.resolveBaitRule(ctx, names.at(loc, key), names.global[key])
 		// 轮换：按时间桶取当前组；strict 只认当前组，soft 组外降权但仍可咬。
 		activeGroup := activeBaitGroup(rot, now)
 		strictRotation := activeGroup != nil && rot.mode == "strict"
