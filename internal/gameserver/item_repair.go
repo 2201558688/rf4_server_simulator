@@ -162,18 +162,21 @@ func (s *Server) migrateLegacyRodHandleDurability(ctx context.Context) (int, err
 	if err := rows.Close(); err != nil {
 		return 0, err
 	}
-	fixed := 0
+	fixed, skipped := 0, 0
 	for _, guid := range guids {
 		row, rerr := s.DB.GetItemByGUID(ctx, guid)
 		if rerr != nil || row == nil {
+			skipped++
 			continue
 		}
 		fields, ferr := FieldsFromJSON(row.FieldsJSON)
 		if ferr != nil {
+			skipped++
 			continue
 		}
 		idx := fieldIdxByCS(row.WireClass, "ofpkgghjmmf")
 		if idx < 0 || idx >= len(fields) || fields[idx].Val == nil {
+			skipped++
 			continue
 		}
 		child := fields[idx].Val
@@ -181,11 +184,13 @@ func (s *Server) migrateLegacyRodHandleDurability(ctx context.Context) (int, err
 			continue
 		}
 		if !setReelChildDurability(child, 1) {
+			skipped++
 			continue
 		}
 		bumpCreatedTicks(fields, row.WireClass)
 		fj, jerr := FieldsToJSON(fields)
 		if jerr != nil {
+			skipped++
 			continue
 		}
 		if uerr := s.DB.UpdateItemFields(ctx, row.GUID, fj, row.Qty, row.Durability, row.Workmanship, row.RigGUID); uerr != nil {
@@ -195,6 +200,10 @@ func (s *Server) migrateLegacyRodHandleDurability(ctx context.Context) (int, err
 	}
 	if err := s.DB.KVSet(ctx, rodHandleDurabilityMigrationKey, "done"); err != nil {
 		return fixed, fmt.Errorf("写入手把节耐久迁移标记: %w", err)
+	}
+	if skipped > 0 && s.log != nil {
+		// 打出来才能分清「本来就没竿」与「全被跳过」。
+		s.log.Warn("手把节耐久归位跳过了部分竿", "rods_fixed", fixed, "rods_skipped", skipped, "scanned", len(guids))
 	}
 	return fixed, nil
 }

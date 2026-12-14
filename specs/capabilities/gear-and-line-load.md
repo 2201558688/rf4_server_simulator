@@ -64,11 +64,10 @@
 
 ## 8. 断件强度与承力上限
 
-- ✅ 断竿只按手柄（f1）耐久、炸轮只按轴承耐久；整体耐久只表达综合磨损。
-  手柄（category 4）不参与受力磨损，断竿门槛因此等于额定强度；存量竿由迁移归 1。
-  炸轮门槛 ≠ 锁轮承力 `spec.ReelDragKg`（未收录轮型摩擦片磨穿时后归零、前不归零）。
+- ✅ 断竿只按手柄（f1）耐久、炸轮只按轴承耐久；整体耐久只表达综合磨损。手柄（category 4）不参与受力磨损，断竿门槛因此等于额定强度；存量竿由迁移归 1。
+- ✅ 炸轮门槛 ≠ 锁轮承力 `spec.ReelDragKg`：非电收录轮型相等；电轮锁轮承力另叠电机倍率而门槛不叠（锁轮态张力到不了 root_spec）；未收录轮型摩擦片磨穿时后归零、前不归零。
+  - ❌ 用 `reelLockedDragForSpec` 顶替 `reelBreakStrength`；把电轮两者改成相等；摊入其他件磨损。
 - ✅ 竿、线、前导、轮承力上限取最小值（`gearWeightCapKg`、`gearWeightCapForRig`、`fishWeightCapKg`）。
-  - ❌ 摊入其他件磨损、编手柄速率，或用 `reelLockedDragForSpec` 顶替 `reelBreakStrength`
 
 ## 提交前快速自检
 

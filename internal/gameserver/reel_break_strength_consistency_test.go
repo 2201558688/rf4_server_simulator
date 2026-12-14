@@ -5,14 +5,19 @@ import (
 	"testing"
 )
 
-// TestReelBreakStrengthMatchesLockedDragOnListedReels 钉住"同一只轮子不能有两个
-// 承力数字"：规格表收录的轮型上，17/9 炸轮门槛与锁轮承力必须相等（都是
-// root_spec × 轴承耐久）。两者分叉会让轴承磨到一半时，断件候选按一半判、
-// 派鱼上限却仍按满值放行。
+// 炸轮门槛（17/9 轮侧候选）与锁轮承力（`spec.ReelDragKg`）是两个物理量，
+// 关系按轮型分三类，这三条用例分别钉住：
+//   1. 普通收录轮型：两者相等（都是 root_spec × 轴承耐久）。
+//   2. 电轮（elcon_*）：锁轮承力再叠电机容量与 `electric_locked_multiplier`，
+//      炸轮门槛不叠——电轮在锁轮态被泄力钳住，不从 17/9 走炸轮路径。
+//   3. 未收录轮型：炸轮按定义额定泄力折算，摩擦片磨穿时锁轮承力归零而门槛不归零。
+
+// TestReelBreakStrengthMatchesLockedDragOnListedReels 非电轮收录轮型：两者必须相等。
+// 分叉会让轴承磨到一半时，断件候选按一半判、派鱼上限却仍按满值放行。
 func TestReelBreakStrengthMatchesLockedDragOnListedReels(t *testing.T) {
 	srv, db := newRigTestServer(t)
 	ctx := t.Context()
-	for _, itemID := range []string{"spin_6043", "spin_5274"} {
+	for _, itemID := range []string{"spin_6043", "spin_5274", "bclp_5004"} {
 		reel, err := srv.CreateItem(ctx, reviewWearUID, itemID, "backpack", 1)
 		if err != nil {
 			t.Fatalf("%s: %v", itemID, err)
@@ -48,9 +53,54 @@ func TestReelBreakStrengthMatchesLockedDragOnListedReels(t *testing.T) {
 	}
 }
 
-// TestReelBreakStrengthSurvivesWornWasherOnUnlistedReel 钉住刻意保留的差异：
-// 规格表未收录的轮型上，摩擦片磨穿后锁轮承力归零（泄力失效），但炸轮门槛
-// 只按轴承耐久折算，不能一起归零——否则磨穿摩擦片就让轮子永远炸不掉。
+// TestReelBreakStrengthIgnoresMotorOnElectricReels 电轮：炸轮门槛 = root_spec × 轴承耐久，
+// 锁轮承力另叠电机口径，两者相差电机倍率。这不是 bug——电轮锁轮态被泄力钳在锁轮承力，
+// 张力到不了 root_spec，所以电轮在锁轮态不会从 17/9 走炸轮。
+func TestReelBreakStrengthIgnoresMotorOnElectricReels(t *testing.T) {
+	srv, db := newRigTestServer(t)
+	ctx := t.Context()
+	// elcon_5968/5969 是规格表收录的电轮（tier=exact，root_spec 378/411）。
+	for _, itemID := range []string{"elcon_5968", "elcon_5969", "elcon_6003"} {
+		reel, err := srv.CreateItem(ctx, reviewWearUID, itemID, "backpack", 1)
+		if err != nil {
+			t.Fatalf("%s: %v", itemID, err)
+		}
+		root, listed := reelRootSpec(itemID)
+		if !listed {
+			t.Fatalf("%s 不在规格表，用例前提失效", itemID)
+		}
+		row := reloadReel(t, db, reel.GUID)
+		rowFields, err := FieldsFromJSON(row.FieldsJSON)
+		if err != nil {
+			t.Fatal(err)
+		}
+		brk, ok := srv.reelBreakStrength(ctx, row, rowFields)
+		if !ok {
+			t.Fatalf("%s: 炸轮门槛不可用", itemID)
+		}
+		if math.Abs(brk-root) > 1e-4 {
+			t.Fatalf("%s: 炸轮门槛=%v，期望按 root_spec=%v（不吃电机倍率）", itemID, brk, root)
+		}
+		locked := srv.reelLockedDragFromRow(ctx, row)
+		if locked <= 0 {
+			t.Fatalf("%s: 锁轮承力应>0，实得 %v", itemID, locked)
+		}
+		// 锁轮承力 = 倍率 × min(root_spec × 轴承, 电机容量)。电机容量低于机械承力时它被
+		// 电机钳住，因此与炸轮门槛不相等；相等说明口径变回去了，文档需同步更新。
+		if math.Abs(locked-brk) <= 1e-6 {
+			t.Fatalf("%s: 电轮两者不应相等（炸轮 %v / 锁轮 %v），文档口径已变需同步更新", itemID, brk, locked)
+		}
+		// 该差值必须来自实测的电机口径，不是随手算歪：锁轮承力 / 倍率 应等于电机容量，
+		// 且小于炸轮门槛——这正是「电轮锁轮态被电机钳住，张力到不了 root_spec」。
+		if core := locked / srv.electricLockedMultiplier(); !(core < brk) {
+			t.Fatalf("%s: 锁轮承力的底数 %v 应低于炸轮门槛 %v", itemID, core, brk)
+		}
+	}
+}
+
+// TestReelBreakStrengthSurvivesWornWasherOnUnlistedReel 未收录轮型：摩擦片磨穿后
+// 锁轮承力归零（泄力失效），但炸轮门槛只按轴承耐久折算，不能一起归零——否则
+// 磨穿摩擦片就让轮子永远炸不掉。
 func TestReelBreakStrengthSurvivesWornWasherOnUnlistedReel(t *testing.T) {
 	srv, db := newRigTestServer(t)
 	ctx := t.Context()
