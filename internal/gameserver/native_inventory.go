@@ -37,15 +37,19 @@ func (s *Server) keepnetItemTree(ctx context.Context, entry *store.KeepnetEntry,
 		if fields, err := FieldsFromJSON(row.FieldsJSON); err == nil && len(fields) == 29 {
 			fields[4].Num = ptrU64(uint64(rarity))
 			// 25.f24 的稀有位同样以静态表为准：旧快照没有这一位，
-			// 普通鱼快照也可能残留错误稀有位，两条都要覆盖。
+			// 普通鱼快照也可能残留错误稀有位。上一版把稀有位写成了
+			// bit0（Vintage/复古），这里连同旧值一起清掉，再按静态表
+			// 写 RareItem / BigRareItem。
 			state := uint64(0)
 			if fields[24].Num != nil {
 				state = *fields[24].Num
 			}
-			if rarity > 0 {
+			state &^= uint64(keepnetStateVintage | keepnetStateRare | keepnetStateBigRare)
+			switch rarity {
+			case 1:
 				state |= uint64(keepnetStateRare)
-			} else {
-				state &^= uint64(keepnetStateRare)
+			case 2:
+				state |= uint64(keepnetStateBigRare)
 			}
 			fields[24].Num = ptrU64(state)
 			fields[16].Hex = entry.EchoGUID
