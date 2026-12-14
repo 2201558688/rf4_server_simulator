@@ -740,9 +740,13 @@ func TestReelDegradePersistsRoot(t *testing.T) {
 				unchanged := append([]proto.Field(nil), afterWasher.Fields...)
 				setWireFloat(unchanged, afterWasher.Class, fieldIdxByCS(afterWasher.Class, csDragForce), current)
 				// 磨损还会把摩擦片耐久写成制动力剩余比例的镜像（背包与工坊靠它看损耗%），
-				// 比对时一并还原，确认其余身份字段没被动过。
+				// 并推进子件版本戳（组件页按版本替换配置，见 reel-rod-wear-live-update spec）——
+				// 比对时把这三个已知会变的字段一并还原，确认其余身份字段没被动过。
 				setWireFloat(unchanged, afterWasher.Class, fieldIdxByCS(afterWasher.Class, csDurability),
 					snapshotFloat(washer.Fields, washer.Class, csDurability))
+				if ci := fieldIdxByCS(afterWasher.Class, csCreated); ci >= 0 && ci < len(unchanged) {
+					unchanged[ci].Num = ptrU64(u64Of(washer.Fields[ci].Num))
+				}
 				if snapshotJSON(t, unchanged) != washerBefore {
 					t.Fatal("wear changed washer identity, condition or other fields")
 				}
