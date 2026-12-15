@@ -56,7 +56,7 @@
 - 热点来自实测数据、水深是模拟值：落水检查只告警，不硬拦写入。
 
 水域视图只读展示（蓝色渐变表示刻度，非真实水深），只保留导出/导入 JSON；
-导入仍走 `SaveWater`，会触发预算重算与水外固定点裁剪。
+导入仍走 `SaveWater`；内容与当前整图一致时作为无变化导入跳过替换与裁剪，只有实际改动才重算预算并裁剪水外固定点。
 
 ## 审核项对照（PR #751）
 
@@ -91,3 +91,6 @@
 - `00114_water_depth_real.sql`：`fish_water_mask.depth` 改 `REAL`。
 - `00116_drop_old_paint_model.sql`：删旧列、删 `fish_active_zone` 表、清旧 tunable 行；
   保留 `fish_active_zone_enabled` 总开关。
+- `00117_fish_paint_seed.sql`：内置 `fish_paint` 611 行鱼群设置与热点（`INSERT OR IGNORE`）。
+- `00121_fish_water_mask_seed.sql`：内置 `fish_water_mask` 17 张水域 108,732 格（按水域整图补齐，
+  已有水域标记的水域不动）；挪威海暂不内置（海图前端隐藏，鱼按深度区域出鱼、无热点数据）。
