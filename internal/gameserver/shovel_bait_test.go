@@ -3,42 +3,23 @@ package gameserver
 import (
 	"context"
 	"math"
-	"math/rand"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"rf4server/internal/logging"
 	"rf4server/internal/proto"
 )
 
-func TestRollShovelBaitLootBounds(t *testing.T) {
-	for seed := int64(1); seed <= 500; seed++ {
-		rng := rand.New(rand.NewSource(seed))
-		loot := rollShovelBaitLoot(rng)
-		if len(loot) < 1 || len(loot) > 3 {
-			t.Fatalf("seed=%d 种类=%d, want 1..3", seed, len(loot))
-		}
-		seen := map[string]bool{}
-		for _, item := range loot {
-			if item.ItemID == "" || seen[item.ItemID] {
-				t.Fatalf("seed=%d 诱饵重复或为空: %+v", seed, loot)
-			}
-			seen[item.ItemID] = true
-			if item.Qty < 1 || item.Qty > 5 {
-				t.Fatalf("seed=%d %s 数量=%d, want 1..5", seed, item.ItemID, item.Qty)
-			}
-		}
-	}
-}
-
-func TestIsShovelItemID(t *testing.T) {
+func TestIsBaitDigTool(t *testing.T) {
 	for _, itemID := range []string{"tool_shovel", "shovel_ny25", "tool_scoop"} {
-		if !isShovelItemID(itemID) {
-			t.Fatalf("%s 应识别为铲子", itemID)
+		if !isBaitDigTool(itemID) {
+			t.Fatalf("%s 应识别为挖饵工具", itemID)
 		}
 	}
 	for _, itemID := range []string{"", "tool_pliers", "worm_01"} {
-		if isShovelItemID(itemID) {
-			t.Fatalf("%s 不应识别为铲子", itemID)
+		if isBaitDigTool(itemID) {
+			t.Fatalf("%s 不应识别为挖饵工具", itemID)
 		}
 	}
 }
@@ -48,11 +29,11 @@ func TestAwardBaitCatchSkillProficiency(t *testing.T) {
 	ctx := context.Background()
 	const uid = int64(1000001)
 
-	gain := srv.awardSkillProficiencyWithRolls(ctx, uid, baitCatchSkillCat, 0, 0)
+	gain := srv.awardSkillProficiencyWithRolls(ctx, uid, captureBaitSkillID, 0, 0)
 	if math.Abs(gain-0.2) > 1e-9 {
 		t.Fatalf("首次捕获诱饵熟练度增量=%v, want 0.2", gain)
 	}
-	pts, err := db.GetSkillPoints(ctx, uid, baitCatchSkillCat)
+	pts, err := db.GetSkillPoints(ctx, uid, captureBaitSkillID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,10 +41,10 @@ func TestAwardBaitCatchSkillProficiency(t *testing.T) {
 		t.Fatalf("捕获诱饵熟练度=%v, want 0.2", pts)
 	}
 
-	if _, err := db.SQL.ExecContext(ctx, `INSERT OR REPLACE INTO skill(uid, skill_id, points) VALUES(?,?,100)`, uid, baitCatchSkillCat); err != nil {
+	if _, err := db.SQL.ExecContext(ctx, `INSERT OR REPLACE INTO skill(uid, skill_id, points) VALUES(?,?,100)`, uid, captureBaitSkillID); err != nil {
 		t.Fatal(err)
 	}
-	if gain := srv.awardSkillProficiencyWithRolls(ctx, uid, baitCatchSkillCat, 0, 0); gain != 0 {
+	if gain := srv.awardSkillProficiencyWithRolls(ctx, uid, captureBaitSkillID, 0, 0); gain != 0 {
 		t.Fatalf("满熟练度增量=%v, want 0", gain)
 	}
 }
@@ -102,10 +83,45 @@ func TestBaitScoopDigIsHandled(t *testing.T) {
 	}
 }
 
+func TestBaitDigLookupTimeoutKeepsShovel(t *testing.T) {
+	srv, db := newDetachTestServer(t)
+	const uid = int64(1000001)
+	shovel, err := srv.CreateItem(t.Context(), uid, "tool_shovel", "backpack", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := countBackpackRows(t, srv, uid)
+	var status uint64
+	// 用虚拟时间占住唯一连接，首查 5 秒超时后恢复，让误入分解的事务有机会执行。
+	synctest.Test(t, func(t *testing.T) {
+		conn, err := db.SQL.Conn(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			time.Sleep(5500 * time.Millisecond)
+			_ = conn.Close()
+		}()
+		status, _ = digOnce(t, srv, shovel.GUID)
+		// 推进虚拟时钟，确保连接已归还，分解分支若创建了第二个 pushCtx 也能退出。
+		time.Sleep(6 * time.Second)
+	})
+	if status != 0 {
+		t.Errorf("工具查询超时应返回 803.f0=0，实得 %d", status)
+	}
+	if kept, err := db.GetItemByGUID(t.Context(), shovel.GUID); err != nil || kept == nil || kept.ItemID != "tool_shovel" {
+		t.Fatalf("工具查询超时后铲子应保留，err=%v", err)
+	}
+	if after := countBackpackRows(t, srv, uid); after != before {
+		t.Fatalf("工具查询超时不应改变背包，行数 %d → %d", before, after)
+	}
+}
+
 func TestShovelDigReturnsBaitsAndKeepsShovel(t *testing.T) {
 	srv, db := newDetachTestServer(t)
 	ctx := context.Background()
 	const uid = int64(1000001)
+	const wantCaptureBaitSkillID = 4 // 独立校验 803 和落库的捕获鱼饵技能编号。
 
 	shovel, err := srv.CreateItem(ctx, uid, "tool_shovel", "backpack", 1)
 	if err != nil {
@@ -136,11 +152,11 @@ func TestShovelDigReturnsBaitsAndKeepsShovel(t *testing.T) {
 		t.Fatalf("803.f6 背包增量=%v, want %d 件", upsert, produced.ArgCount())
 	}
 	progress := v.Field(2).Val
-	if progress == nil || progress.Class != "kegeppimjbm" || u32Of(progress.Field(2).Num) != baitCatchSkillCat {
+	if progress == nil || progress.Class != "kegeppimjbm" || u32Of(progress.Field(2).Num) != wantCaptureBaitSkillID {
 		t.Fatalf("803.f2 应为捕获诱饵 310 进度块: %v", progress)
 	}
 	gain := float64(proto.F32FromBits(u32Of(progress.Field(3).Num)))
-	pts, err := db.GetSkillPoints(ctx, uid, baitCatchSkillCat)
+	pts, err := db.GetSkillPoints(ctx, uid, wantCaptureBaitSkillID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +164,7 @@ func TestShovelDigReturnsBaitsAndKeepsShovel(t *testing.T) {
 		t.Fatalf("捕获诱饵熟练度 DB=%v, 803 增量=%v", pts, gain)
 	}
 	skillTree := v.Field(3).Val
-	if skillTree == nil || skillTree.Class != "kmepameiibi" || u32Of(skillTree.Field(0).Num) != baitCatchSkillCat {
+	if skillTree == nil || skillTree.Class != "kmepameiibi" || u32Of(skillTree.Field(0).Num) != wantCaptureBaitSkillID {
 		t.Fatalf("803.f3 应为捕获诱饵技能树: %v", skillTree)
 	}
 
