@@ -9,7 +9,7 @@
 1. 下载[正式版](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest)中的 Windows x64 ZIP 并完整解压，不要选择 `Source code`。若需体验最新合入的功能，可在[全部发布](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases)中选择 Preview；预览版的功能和风险以该版发布说明为准。完整 zip 已自动嵌入对应通道的最新 OFCL 客户端工具和本机可信的 `bin\join.json`，不需要另外下载客户端包或手工复制。
 2. 阅读包内 `快速开始.txt`。它定义的“启动服务器 → 加入服务器”顺序是该发布包唯一的新手流程；README 和网页指南只做概览。
 3. 双击 `启动服务器.cmd` 或运行 `bin\launcher.exe`，等待自动初始化与健康检查完成，再打开 `http://127.0.0.1:9500/`。这个入口只负责服务端、日志、hosts 切换和管理后台。
-4. 双击 `加入服务器.cmd`（或运行 `bin\join.exe`）登录并启动游戏。本地游玩使用 `127.0.0.1:443`。账号优先用管理后台「玩家账号」里建的那个；账号库未命中时，`gateway.login_account` / `login_password`（模板默认 `player` / `player123`）作为旧部署兼容账号仍可登录，**开放到局域网前必须改掉**。局域网联机填写服主提供的地址。标准流程由登录器校验服务端配置、准备证书与 hosts，并在需要时请求 UAC；首次未自动找到客户端时按提示选择 `rf4_x64.exe`。不要把 `certs/server.key` 发给其他人。
+4. 双击 `加入服务器.cmd`（或运行 `bin\RF4 开源版启动器.exe`）登录并启动游戏。本地游玩使用 `127.0.0.1:443`。账号优先用管理后台「玩家账号」里建的那个；账号库未命中时，`gateway.login_account` / `login_password`（模板默认 `player` / `player123`）作为旧部署兼容账号仍可登录，**开放到局域网前必须改掉**。局域网联机填写服主提供的地址。标准流程由登录器校验服务端配置、准备证书与 hosts，并在需要时请求 UAC；首次未自动找到客户端时按提示选择 `rf4_x64.exe`。不要把 `certs/server.key` 发给其他人。
 5. 从控制中心进入管理后台。Windows 发布包默认管理员为 `admin` / `admin123`；自行从模板部署时以 `admin.username` 和 `admin.password` 为准。修改默认账号、密码或端口后，需要重启服务端。
 
 普通玩家使用 `加入服务器.cmd` 时不需要手工安装证书或编辑 hosts。若你改用控制中心直接启动游戏，或需要排查安全软件拦截、自定义端口/域名等问题，仍可按[客户端接入](#客户端接入)手动配置；手动添加的 hosts 条目需要手动恢复，不要删除其他程序维护的行。
@@ -36,7 +36,7 @@ Windows、macOS 和 Linux 可使用 [Docker Compose](../docker/README.md) 多服
 ## 前置条件
 
 - 从源码构建时，需要 Go 1.27.3 或更高版本。
-- 完整 Windows 发布包会自动嵌入 OFCL 的 `launcher.exe`、`join.exe` 和 `join-config-key.exe`；服务端命令可在 Go 支持的其他平台上构建。
+- 完整 Windows 发布包会自动嵌入 OFCL 的 `launcher.exe`、`RF4 开源版启动器.exe` 和 `join-config-key.exe`；服务端命令可在 Go 支持的其他平台上构建。
 - 具备绑定 443 端口的权限。
 - 配置的端口没有被其他进程占用。
 
@@ -51,13 +51,13 @@ Copy-Item config.example.yaml config.yaml
 
 ### 从两份源码组装可运行目录
 
-只 clone 本仓库时没有 `launcher.exe`/`join.exe`（它们在 OFCL 仓库），只 clone OFCL 时没有服务端，两者都无法单独跑起来。把 OFCL 检出放在本仓库同级目录后运行：
+只 clone 本仓库时没有 `launcher.exe`/`RF4 开源版启动器.exe`（它们在 OFCL 仓库），只 clone OFCL 时没有服务端，两者都无法单独跑起来。把 OFCL 检出放在本仓库同级目录后运行：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\run-local.ps1
 ```
 
-脚本走的是发布工作流同一条装配路径（`package-server.ps1 -OFCLZip` → `stage_ofcl_package.py`），产出 `dist\ofcl-local\`：服务端四个程序和 OFCL 的 `launcher.exe`/`join.exe` 都在 `bin\`，`certs\join-config.key` 与 `bin\join.json` 已按本机登录端口生成并配对，`config.yaml` 由模板派生并替换了三个占位密钥，`seed` 已跑过一次。之后双击 `dist\ofcl-local\bin\launcher.exe`，需要联机客户端时运行同目录的 `join.exe`。
+脚本走的是发布工作流同一条装配路径（`package-server.ps1 -OFCLZip` → `stage_ofcl_package.py`），产出 `dist\ofcl-local\`：服务端四个程序和 OFCL 的 `launcher.exe`/`RF4 开源版启动器.exe` 都在 `bin\`，`certs\join-config.key` 与 `bin\join.json` 已按本机登录端口生成并配对，`config.yaml` 由模板派生并替换了三个占位密钥，`seed` 已跑过一次。之后双击 `dist\ofcl-local\bin\launcher.exe`，需要联机客户端时运行同目录的 `RF4 开源版启动器.exe`。
 
 常用参数：
 
@@ -115,7 +115,7 @@ bin\launcher.exe
 
 ### 从控制中心启动游戏
 
-这是备用入口。第一次使用、还没有可信登录会话时，请优先使用 `加入服务器.cmd`（`bin\join.exe`），由登录器准备证书、hosts 和 `Session.dat`。
+这是备用入口。第一次使用、还没有可信登录会话时，请优先使用 `加入服务器.cmd`（`bin\RF4 开源版启动器.exe`），由登录器准备证书、hosts 和 `Session.dat`。
 
 需要直接启动已有客户端时，在统一控制中心的“运行控制”页填写 `rf4_x64.exe` 的绝对路径并保存。路径会写入当前 `config.yaml` 的：
 
@@ -136,10 +136,10 @@ D:\Games\RF4EN\Game\rf4_x64.exe -region CN
 ### 登录器（由 OFCL 提供）
 
 ```text
-bin\join.exe
+bin\RF4 开源版启动器.exe
 ```
 
-`join.exe` 是 Windows 完整包的标准游戏入口。它使用随包的 `bin/join.json` 连接本机网关，校验签名配置和证书，准备 hosts 与登录会话，然后启动游戏。局域网或远程联机时，在同一界面切换到对应模式并填写服务器地址。首次运行如出现 UAC，请允许其完成证书、hosts 或会话写入。
+`RF4 开源版启动器.exe` 是 Windows 完整包的标准游戏入口。它使用随包的 `bin/join.json` 连接本机网关，校验签名配置和证书，准备 hosts 与登录会话，然后启动游戏。局域网或远程联机时，在同一界面切换到对应模式并填写服务器地址。首次运行如出现 UAC，请允许其完成证书、hosts 或会话写入。
 
 ### 手动启动
 
@@ -236,9 +236,9 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 
 然后完成以下工作：
 1. 阅读 README.md、config.yaml 和 docs/deploy.md，说明你将执行的操作。
-2. 构建项目，确认 bin 下生成 gateway.exe、gameserver.exe、admin.exe 和 seed.exe；完整发布包还应包含 OFCL 的 launcher.exe、join.exe、join-config-key.exe 与 join.json。
+2. 构建项目，确认 bin 下生成 gateway.exe、gameserver.exe、admin.exe 和 seed.exe；完整发布包还应包含 OFCL 的 launcher.exe、RF4 开源版启动器.exe、join-config-key.exe 与 join.json。
 3. 检查 config.yaml 中 gateway.tunnel.psk 与 game.tunnel.psk 一致，sqlite.static_path 指向 server_data/static.sqlite3。
 4. 启动 bin\launcher.exe，检查 http://127.0.0.1:9500、http://127.0.0.1:9500/#admin 以及各服务健康检查。
-5. 完整 Windows 包优先运行 bin\join.exe 完成证书、hosts、登录会话和游戏启动；只有该路径失败或我明确要求手动配置时，才备份 hosts、生成并信任证书。
+5. 完整 Windows 包优先运行 bin\RF4 开源版启动器.exe 完成证书、hosts、登录会话和游戏启动；只有该路径失败或我明确要求手动配置时，才备份 hosts、生成并信任证书。
 6. 只做构建和运行配置修复，不改变业务逻辑。每一步告诉我执行内容、结果和失败原因；需要管理员权限时先停下让我确认。
 ```
