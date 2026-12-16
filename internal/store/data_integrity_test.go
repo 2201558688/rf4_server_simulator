@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"rf4server/internal/testdb"
 )
 
 func TestEnsureProfileUsesDefaultName(t *testing.T) {
@@ -204,17 +206,25 @@ func TestSeedStarterBundleRollsBackOnLateFailure(t *testing.T) {
 	assertCount(t, db, `SELECT COUNT(*) FROM item WHERE guid='fresh' AND uid=1`, 1)
 }
 
-func openIntegrityTestDB(t *testing.T) *DB {
+var openMigratedTestDB = testdb.New(Open)
+
+var cloneStaticTestDB = testdb.New(func(path string) (*DB, error) {
+	return OpenWithStatic(path, filepath.Join("..", "..", "server_data", "static.sqlite3"))
+})
+
+func openStaticTestDB(t *testing.T) *DB {
 	t.Helper()
-	db, err := Open(filepath.Join(t.TempDir(), "integrity.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
+	db := cloneStaticTestDB(t)
+	// 模板只包含主库数据，连接上的静态表写保护需要逐个启用。
+	if err := db.EnableStaticReadOnly(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	return db
+}
+
+func openIntegrityTestDB(t *testing.T) *DB {
+	t.Helper()
+	return openMigratedTestDB(t)
 }
 
 func assertCount(t *testing.T, db *DB, query string, want int) {
@@ -226,4 +236,14 @@ func assertCount(t *testing.T, db *DB, query string, want int) {
 	if got != want {
 		t.Fatalf("%s = %d，期望 %d", query, got, want)
 	}
+}
+
+func TestMigratedTestDBIsolation(t *testing.T) {
+	first := openMigratedTestDB(t)
+	if _, err := first.SQL.Exec("CREATE TABLE local_marker(id INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	second := openMigratedTestDB(t)
+	assertCount(t, second, "SELECT COUNT(*) FROM sqlite_master WHERE name='local_marker'", 0)
+	assertCount(t, first, "SELECT COUNT(*) FROM sqlite_master WHERE name='local_marker'", 1)
 }
