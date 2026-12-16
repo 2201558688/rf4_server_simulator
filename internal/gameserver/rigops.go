@@ -227,14 +227,73 @@ var canonicalRigIndex = func() map[int64]int64 {
 	return m
 }()
 
-// 普通海洋底部与带响珠型都使用两条固定支线：钩 250/251 对应天然饵 350/351。
+// 海洋底部双支线的钩 250/251 对应饵 350/351，链斗式的钩 250–252 对应饵 300–302。
 func hasFixedMarineBaitSlots(rigType int64) bool {
-	return rigType == 55 || rigType == 56
+	return rigType == 55 || rigType == 56 || rigType == rigTypeMarinePaternoster
 }
 
 // 单钩双饵和海洋底部双支线都显式区分 350/351。其他多钩钓组仍按钩饵映射。
 func hasIndexedBaitPair(rigType int64) bool {
-	return hasFixedMarineBaitSlots(rigType) || len(slotIndicesFor(rigType, catHook)) <= 1
+	return rigType == 55 || rigType == 56 || len(slotIndicesFor(rigType, catHook)) <= 1
+}
+
+// 固定饵位和对应的海钩按模板索引编号，其他组件仍按数组顺序编号。
+func usesFixedSlotOrdinal(rigType, category int64) bool {
+	switch category {
+	case catHook:
+		return hasFixedMarineBaitSlots(rigType)
+	case catBait:
+		return rigType == rigTypeMarinePaternoster || hasIndexedBaitPair(rigType)
+	}
+	return false
+}
+
+// fixedMarineBranchOrdinal 返回海钓固定支线组件的支线序号。
+// 组件 ordinal 还要保证同一支线上的饵、拟饵和吸引成分互不覆盖，
+// 因此这里只用于钩饵关联，不能直接替代 rigCompKey 的组件序号。
+func fixedMarineBranchOrdinal(rigType, category, extra int64) (int64, bool) {
+	switch rigType {
+	case 55, 56:
+		switch category {
+		case catHook:
+			if extra >= 250 && extra <= 251 {
+				return extra - 250, true
+			}
+		case catBait:
+			if extra >= 350 && extra <= 351 {
+				return extra - 350, true
+			}
+		case catLure:
+			if extra >= 325 && extra <= 326 {
+				return extra - 325, true
+			}
+		}
+	case rigTypeMarinePaternoster:
+		switch category {
+		case catHook:
+			if extra >= 250 && extra <= 252 {
+				return extra - 250, true
+			}
+		case catBait:
+			if extra >= 300 && extra <= 302 {
+				return extra - 300, true
+			}
+		case catLure:
+			// 300–302 是「拟饵或海饵」，325–327 是吸引成分。
+			// 250–252 是钩位本身，由 Gummi 自带钩决定，不映射到兄弟支线。
+			if extra >= 300 && extra <= 302 {
+				return extra - 300, true
+			}
+			if extra >= 325 && extra <= 327 {
+				return extra - 325, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func marineHookSlotLure(rigType, extra int64) bool {
+	return rigType == rigTypeMarinePaternoster && extra >= 250 && extra <= 252
 }
 
 // slotIndicesFor 返回指定钓组类型和品类对应的规范索引列表。
@@ -633,7 +692,6 @@ func rigCompsOf(f5 *proto.Value) map[int64]rigComp {
 		return out
 	}
 	_, rigType, _ := rigIdentity(f5)
-	indexedBaits := hasIndexedBaitPair(rigType)
 	counts := map[int64]int64{}
 	for _, it := range comps.Items {
 		if it == nil || it.Kind != proto.KindObj {
@@ -646,14 +704,17 @@ func rigCompsOf(f5 *proto.Value) map[int64]rigComp {
 		}
 		cat := int64(f0.U32())
 		ordinal := counts[cat]
-		if cat == catBait && indexedBaits {
-			switch f2.U32() {
-			case 351:
-				ordinal = 1
-			case 350:
-				if _, occupied := out[rigCompKey(cat, 0)]; !occupied {
-					ordinal = 0
+		// 固定支线以槽位确定序号。前面的钩或饵被移除后，后面的支线不能前移。
+		if usesFixedSlotOrdinal(rigType, cat) {
+			for i, idx := range slotIndicesFor(rigType, cat) {
+				if idx == int64(f2.U32()) {
+					ordinal = int64(i)
+					break
 				}
+			}
+			// 保留旧档中索引重复的组件，交给原有的规范化流程处理。
+			for out[rigCompKey(cat, ordinal)].GUID != "" {
+				ordinal++
 			}
 		}
 		counts[cat] = ordinal + 1
@@ -1504,6 +1565,21 @@ func (s *Server) rigSetComponent(ctx context.Context, uid int64, parentGUID stri
 
 	// 同品类多槽时由实例 f5 选择空闲序号；只有目标序号已占用时才替换现有组件。
 	ordinal, oldGUID := s.rigSetTarget(ctx, parentGUID, slot, itemGUID, extra)
+	hookOrdinal := ordinal
+	skipHookLink := false
+	directHook := ""
+	if slot == catLure {
+		rigType := s.rigTypeForWrite(ctx, parentGUID)
+		if hasFixedMarineBaitSlots(rigType) {
+			if active := s.lureActiveHookGUID(ctx, itemGUID); active != "" {
+				directHook = active
+			} else if branch, ok := fixedMarineBranchOrdinal(rigType, catLure, extra); ok {
+				hookOrdinal = branch
+			} else if marineHookSlotLure(rigType, extra) {
+				skipHookLink = true
+			}
+		}
+	}
 	oldHook := ""
 	if slot == catBait || slot == catLure {
 		oldHook, _ = s.DB.GetRodSetting(ctx, parentGUID, "bait_hook:"+oldGUID)
@@ -1573,7 +1649,16 @@ func (s *Server) rigSetComponent(ctx context.Context, uid int64, parentGUID stri
 	}
 
 	if slot == catBait || slot == catLure {
-		if err := s.rememberMountedBaitHook(ctx, parentGUID, itemGUID, oldHook, slot, ordinal); err != nil {
+		if directHook != "" {
+			if err := s.DB.UpsertRodSetting(ctx, parentGUID, "bait_hook:"+itemGUID, directHook); err != nil {
+				s.log.Warn("钩饵关联保存失败", "err", err)
+			}
+		} else if skipHookLink {
+			if _, err := s.DB.SQL.ExecContext(ctx, `DELETE FROM rod_setting WHERE guid=? AND key=?`,
+				parentGUID, "bait_hook:"+itemGUID); err != nil {
+				s.log.Warn("钩饵关联清理失败", "err", err)
+			}
+		} else if err := s.rememberMountedBaitHook(ctx, parentGUID, itemGUID, oldHook, slot, hookOrdinal); err != nil {
 			s.log.Warn("钩饵关联保存失败", "err", err)
 		}
 	}
@@ -1729,9 +1814,8 @@ func (s *Server) rigSetTarget(ctx context.Context, parentGUID string, slot int64
 				return rigCompOrdinal(key), c.GUID
 			}
 		}
-		// rig55/56 的 350/351 由序号固定映射，不能拿“最小空闲序号”当目标序号：
-		// 空钓组先挂 351 时，序号 0 会在写回阶段再次规范成 350，饵就落到错误支线。
-		if slot == catBait && hasIndexedBaitPair(rt) {
+		// 与 rigCompsOf 一致，先装后面的支线时也要保留钩、饵的实际序号。
+		if usesFixedSlotOrdinal(rt, slot) {
 			for ordinal, idx := range idxs {
 				if idx == extra {
 					return int64(ordinal), ""
