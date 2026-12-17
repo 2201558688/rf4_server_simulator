@@ -755,6 +755,29 @@ func (d *DB) SaveAdminFishConfig(ctx context.Context, in FishConfigSave, updated
 			in.Area, f.FishKey, f.Weight, boolInt(f.Enabled), now, updatedBy); err != nil {
 			return err
 		}
+		// 只同步已存在的鱼群设置行；不为改权重而凭空新增生态配置。
+		// fish_weight_override 是真源，fish_paint 接收同一整数权重后参与判鱼。
+		// 与预设/初始化同口径收敛：小于 1 的正权重落到 1，0/负值不写。
+		w := fishPresetWeightValue(f.Weight)
+		if w > 0 {
+			var oldW sql.NullInt64
+			errOld := tx.QueryRowContext(ctx,
+				`SELECT weight FROM fish_paint WHERE loc=? AND fish_key=?`, in.Area, f.FishKey).Scan(&oldW)
+			changed := errOld == nil && int(oldW.Int64) != w
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE fish_paint SET weight=?, updated_ts=?, updated_by=?
+				 WHERE loc=? AND fish_key=? AND weight<>?`,
+				w, now, updatedBy, in.Area, f.FishKey, w); err != nil {
+				return err
+			}
+			if changed {
+				// 权重变了，判鱼侧派生配置必须在同一事务内跟随显示值；
+				// 刷新函数只动系统自动行，手设基础值/手动档保持原样。
+				if err := d.refreshAutoFishActiveBoostTx(ctx, tx, in.Area, f.FishKey, float64(w)); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	return tx.Commit()
 }
@@ -783,7 +806,77 @@ func (d *DB) ResetAdminFishConfig(ctx context.Context, loc string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM fish_bite_setting WHERE loc=?`, loc); err != nil {
 		return err
 	}
+	// 恢复默认后鱼种页权重已回到基线/静态兜底，生态基础权重必须同步回落，
+	// 否则编辑器仍显示被清掉的人工覆盖值，两处口径会长期分叉。
+	if err := d.syncFishPaintWeightsFromOverridesTx(ctx, tx, loc, "rf4info"); err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+// syncFishPaintWeightsFromOverridesTx 把重置后的有效权重同步到已存在的生态配置行。
+// 取值顺序与 FishPaintPresets 一致：人工覆盖 → 统计基线 → 静态渔获数。
+// 只更新已有 fish_paint 行，不因为恢复默认而凭空新增生态配置。
+func (d *DB) syncFishPaintWeightsFromOverridesTx(ctx context.Context, tx *sql.Tx, loc, updatedBy string) error {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT k.fish_key, COALESCE(o.weight, b.weight, l.catches)
+		  FROM (
+		        SELECT fish_key FROM fish_weight_override WHERE loc=?
+		        UNION
+		        SELECT fish_key FROM fish_weight_base WHERE loc=?
+		        UNION
+		        SELECT fish_key FROM loc_fish WHERE loc=?
+		       ) k
+		  LEFT JOIN fish_weight_override o ON o.loc=? AND o.fish_key=k.fish_key
+		  LEFT JOIN fish_weight_base b ON b.loc=? AND b.fish_key=k.fish_key
+		  LEFT JOIN loc_fish l ON l.loc=? AND l.fish_key=k.fish_key`,
+		loc, loc, loc, loc, loc, loc)
+	if err != nil {
+		return err
+	}
+	type weightRow struct {
+		fishKey string
+		weight  int
+	}
+	var values []weightRow
+	for rows.Next() {
+		var key string
+		var raw float64
+		if err := rows.Scan(&key, &raw); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		w := fishPresetWeightValue(raw)
+		if w > 0 {
+			values = append(values, weightRow{fishKey: key, weight: w})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	_ = rows.Close()
+	now := float64(time.Now().UnixNano()) / 1e9
+	for _, v := range values {
+		var oldW sql.NullInt64
+		errOld := tx.QueryRowContext(ctx,
+			`SELECT weight FROM fish_paint WHERE loc=? AND fish_key=?`, loc, v.fishKey).Scan(&oldW)
+		changed := errOld == nil && int(oldW.Int64) != v.weight
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE fish_paint SET weight=?, updated_ts=?, updated_by=?
+			 WHERE loc=? AND fish_key=? AND weight<>?`,
+			v.weight, now, updatedBy, loc, v.fishKey, v.weight); err != nil {
+			return err
+		}
+		if changed {
+			// 与鱼种页保存同口径：恢复默认后判鱼侧派生配置也要跟随新权重，
+			// 手设行由刷新函数保留。
+			if err := d.refreshAutoFishActiveBoostTx(ctx, tx, loc, v.fishKey, float64(v.weight)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // FishWeightBase 读取某水域的 rf4info 周档统计基线权重（迁移 00072 建立，不受人工覆盖影响）。
