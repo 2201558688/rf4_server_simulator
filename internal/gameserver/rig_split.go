@@ -10,7 +10,7 @@ import (
 	"rf4server/internal/store"
 )
 
-// mountStack 只处理计件物品。换装可能要先把旧子件并回同一堆，
+// mountStack 按 n 取用计件物品，n=0 时整件挂装弓角。换装可能要先把旧子件并回同一堆，
 // 所以退回、取用、父件引用和投影共用一个事务。
 func (s *Server) mountStack(ctx context.Context, uid int64, parentGUID, itemGUID string, slot, extra, n int64, opts rigSetOpts) (*rigSetResult, error) {
 	hand := opts.HanditemFullStack && !opts.SplitStack
@@ -75,14 +75,22 @@ func (s *Server) mountStack(ctx context.Context, uid int64, parentGUID, itemGUID
 	if oldGUID != itemGUID && (src.Container != "backpack" || src.RigGUID != "") {
 		return nil, fmt.Errorf("来源堆已不在背包")
 	}
-	childFields, err := stackFields(src)
+	var childFields []proto.Field
+	if n == 0 {
+		if slot != catLure || !marineHookSlotLure(rt, extra) || field == nil {
+			return nil, fmt.Errorf("弓角钩位已变化")
+		}
+		childFields, err = FieldsFromJSON(src.FieldsJSON)
+	} else {
+		childFields, err = stackFields(src)
+	}
 	if err != nil {
 		return nil, err
 	}
 	var take int64
 	var source string
 	switch {
-	case oldGUID == itemGUID: // 已挂载子件重挂，不能再拆分。
+	case n == 0 || oldGUID == itemGUID: // 整件挂装或已挂载子件重挂，不能再拆分。
 	case hand:
 		take, source = materializeHanditemChild(src, one)
 	default:
@@ -103,7 +111,7 @@ func (s *Server) mountStack(ctx context.Context, uid int64, parentGUID, itemGUID
 		}
 	}
 	comp := rigComp{Category: slot, Ordinal: ordinal, GUID: mounted.GUID, Extra: extra}
-	if err := s.saveStackMountTx(ctx, tx, current, def, fields, rt, comp, oldGUID, opts, res); err != nil {
+	if err := s.saveStackMountTx(ctx, tx, current, def, fields, rt, comp, mounted, oldGUID, opts, res); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -274,7 +282,21 @@ func (s *Server) releaseForMountTx(ctx context.Context, tx *sql.Tx, parent *stor
 	return &rigReleased{GUID: guid, Returned: true}, nil
 }
 
-func (s *Server) saveStackMountTx(ctx context.Context, tx *sql.Tx, parent *store.Item, def *store.ItemDef, fields []proto.Field, rt int64, comp rigComp, oldGUID string, opts rigSetOpts, res *rigSetResult) error {
+func deleteMountSettingTx(ctx context.Context, tx *sql.Tx, rod, key string) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM rod_setting WHERE guid=? AND key=?", rod, key); err != nil {
+		return err
+	}
+	var pending bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM rod_setting WHERE guid=? AND key=?)", rod, key).Scan(&pending); err != nil {
+		return err
+	}
+	if pending {
+		return fmt.Errorf("装配设置未清理")
+	}
+	return nil
+}
+
+func (s *Server) saveStackMountTx(ctx context.Context, tx *sql.Tx, parent *store.Item, def *store.ItemDef, fields []proto.Field, rt int64, comp rigComp, mounted *store.Item, oldGUID string, opts rigSetOpts, res *rigSetResult) error {
 	var exists bool
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM rig WHERE guid=?)", parent.GUID).Scan(&exists); err != nil {
 		return err
@@ -309,6 +331,24 @@ func (s *Server) saveStackMountTx(ctx context.Context, tx *sql.Tx, parent *store
 	var displaced []string
 	release := func(guid string) { displaced = append(displaced, guid) }
 	placeRigComponent(comps, rt, comp, release)
+	gummi := comp.Category == catLure && marineHookSlotLure(rt, comp.Extra)
+	if gummi {
+		// 弓角自带钩。只退回同支线 300–302 的拟饵/海饵，保留 325–327 的吸引成分。
+		branch := comp.Extra - 250
+		for key, c := range comps {
+			if c.Extra != 300+branch || (c.Category != catLure && c.Category != catBait) {
+				continue
+			}
+			delete(comps, key)
+			release(c.GUID)
+			if err := deleteMountSettingTx(ctx, tx, parent.GUID, "bait_hook:"+c.GUID); err != nil {
+				return err
+			}
+		}
+		if err := deleteMountSettingTx(ctx, tx, parent.GUID, fmt.Sprintf("rebait:%d", branch)); err != nil {
+			return err
+		}
+	}
 	if !rigTypeFitsInstalledComps(rt, comps) {
 		var explicit bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM rod_setting WHERE guid=? AND key='rig_type_explicit' AND value='1')", parent.GUID).Scan(&explicit); err != nil {
@@ -350,28 +390,31 @@ func (s *Server) saveStackMountTx(ctx context.Context, tx *sql.Tx, parent *store
 	if err := s.DB.ReplaceRigComponentsTx(ctx, tx, parent.GUID, rigProjection(parent.WireClass, fields, field.Val)); err != nil {
 		return err
 	}
-	if comp.Category != catBait {
-		return nil
-	}
-	if !opts.KeepRebait {
-		key := fmt.Sprintf("rebait:%d", comp.Ordinal)
-		if _, err := tx.ExecContext(ctx, "DELETE FROM rod_setting WHERE guid=? AND key=?", parent.GUID, key); err != nil {
+	var hook string
+	switch {
+	case gummi:
+		var err error
+		hook, err = activeLureHook(ctx, tx, mounted)
+		if err != nil {
 			return err
 		}
-		var pending bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM rod_setting WHERE guid=? AND key=?)", parent.GUID, key).Scan(&pending); err != nil {
+		if hook == "" {
+			return deleteMountSettingTx(ctx, tx, parent.GUID, "bait_hook:"+comp.GUID)
+		}
+	case comp.Category == catBait:
+		if !opts.KeepRebait {
+			if err := deleteMountSettingTx(ctx, tx, parent.GUID, fmt.Sprintf("rebait:%d", comp.Ordinal)); err != nil {
+				return err
+			}
+		}
+		var oldHook string
+		err := tx.QueryRowContext(ctx, "SELECT value FROM rod_setting WHERE guid=? AND key=?", parent.GUID, "bait_hook:"+oldGUID).Scan(&oldHook)
+		if err != nil && err != sql.ErrNoRows {
 			return err
 		}
-		if pending {
-			return fmt.Errorf("补饵记录未清理")
-		}
+		hook = mountedBaitHook(rigCompsOf(field.Val), oldHook, comp.Ordinal)
 	}
-	var oldHook string
-	err := tx.QueryRowContext(ctx, "SELECT value FROM rod_setting WHERE guid=? AND key=?", parent.GUID, "bait_hook:"+oldGUID).Scan(&oldHook)
-	if err != nil && err != sql.ErrNoRows {
-		return err
-	}
-	if hook := mountedBaitHook(rigCompsOf(field.Val), oldHook, comp.Ordinal); hook != "" {
+	if hook != "" {
 		return expectOne(tx.ExecContext(ctx, `INSERT INTO rod_setting(guid,key,value,updated_ts) VALUES(?,?,?,?)
    ON CONFLICT(guid,key) DO UPDATE SET value=excluded.value,updated_ts=excluded.updated_ts`, parent.GUID, "bait_hook:"+comp.GUID, hook, float64(time.Now().Unix())))
 	}
@@ -420,6 +463,10 @@ func (s *Server) stackMountSnapshot(ctx context.Context, res *rigSetResult, prev
 	}
 	for _, rel := range res.Released {
 		fill(rel)
+		if !rel.Returned {
+			// 联动卸下的拆分子件已并回来源堆，客户端也要移除旧实例。
+			res.RemovedGUIDs = append(res.RemovedGUIDs, rel.GUID)
+		}
 	}
 	if prev != nil {
 		if prev.Returned {

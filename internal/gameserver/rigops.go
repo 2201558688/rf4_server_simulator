@@ -1364,15 +1364,18 @@ func (s *Server) rigSetComponent(ctx context.Context, uid int64, parentGUID stri
 		}
 	}
 
-	// 计件换装需先退后拆。旧件和索引均不能在事务外提前写入。
-	if (opts.SplitStack || opts.HanditemFullStack) && countableCategories[itemCat] {
+	// 弓角本身不拆分，但换装时可能要把同支线海饵并回原堆，必须共用换装事务。
+	gummi := slot == catLure && marineHookSlotLure(s.rigTypeForWrite(ctx, parentGUID), extra)
+	if gummi || (opts.SplitStack || opts.HanditemFullStack) && countableCategories[itemCat] {
 		n := int64(1)
-		if itemCat == catBait && opts.SplitStack {
+		if gummi {
+			n = 0
+		} else if itemCat == catBait && opts.SplitStack {
 			n = s.baitHookCount(ctx, parentGUID, it)
 		}
 		result, err := s.mountStack(ctx, uid, parentGUID, itemGUID, slot, extra, n, opts)
 		if err != nil {
-			s.log.Warn("计件装配失败", "item", shortGUID(itemGUID), "err", err)
+			s.log.Warn("装配失败", "item", shortGUID(itemGUID), "err", err)
 			return &rigSetResult{Rejected: true, Err: err}
 		}
 		return result
