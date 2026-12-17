@@ -65,7 +65,7 @@ func (s *Server) legacyPVAIngredientsTx(ctx context.Context, tx *sql.Tx, raw str
 	if err != nil {
 		return nil, err
 	}
-	return pvaIngredients(feed), nil
+	return pvaRefillProportions(pvaIngredients(feed), mats), nil
 }
 
 func (s *Server) pvaIngredientsTx(ctx context.Context, tx *sql.Tx, row *store.Item) ([][3]string, error) {
@@ -73,15 +73,76 @@ func (s *Server) pvaIngredientsTx(ctx context.Context, tx *sql.Tx, row *store.It
 	if err != nil || row.TypeID != 145 || len(fields) < 2 {
 		return nil, nil // 不可识别的库存不能阻断后面的同款。
 	}
+	guid := row.GUID
+	var parts [][3]string
 	if feed := fields[1].Val; feed != nil && feed.Kind != proto.KindNull {
-		return pvaIngredients(feed), nil
+		parts = pvaIngredients(feed)
+		if len(parts) == 0 {
+			return nil, nil
+		}
+		if id := feed.Fields[11].Hex; !isZeroGUID(id) {
+			guid = id // 背包制棒的实际原料记在所选干混合上。
+		}
 	}
 	var raw string
-	err = tx.QueryRowContext(ctx, `SELECT mats_json FROM groundbait_recipe WHERE instance_guid=?`, row.GUID).Scan(&raw)
+	err = tx.QueryRowContext(ctx, `SELECT mats_json FROM groundbait_recipe WHERE instance_guid=?`, guid).Scan(&raw)
 	if err != nil && err != sql.ErrNoRows {
 		return nil, err
 	}
+	if len(parts) > 0 {
+		return pvaRefillProportions(parts, groundbaitDecodeMaterials(raw)), nil
+	}
 	return s.legacyPVAIngredientsTx(ctx, tx, raw)
+}
+
+// 展示配方会合并同名原料。每套干混合有一份基底，按基底数还原每套
+// 的用量，避免把双批制作和一个配方放两份同名添加剂混为一谈。
+func pvaRefillProportions(parts [][3]string, mats []string) [][3]string {
+	counts := make(map[string]int)
+	for _, id := range mats {
+		if !groundbaitCarrierMaterial(id) {
+			counts[id]++
+		}
+	}
+	batches := 0
+	for _, part := range parts {
+		if part[0] == "mix" {
+			batches += counts[part[1]]
+		}
+	}
+	if batches == 0 {
+		return parts // 旧库存可能只记了干混合和网袋。
+	}
+	var recipe [][3]string
+	for i := 0; i < len(parts); {
+		part := parts[i]
+		end := i + 1
+		for end < len(parts) && parts[end][1] == part[1] {
+			end++
+		}
+		n := counts[part[1]]
+		if n == 0 || n%batches != 0 {
+			return parts // 记录不完整时仍按内嵌配方判断。
+		}
+		delete(counts, part[1])
+		perBatch := n / batches
+		if end-i > 1 {
+			// 多种碎饵共用一个物品名。无法分清各来源的份数时不跨堆。
+			if perBatch != end-i {
+				return nil
+			}
+			recipe = append(recipe, parts[i:end]...)
+		} else {
+			for range perBatch {
+				recipe = append(recipe, part)
+			}
+		}
+		i = end
+	}
+	if len(counts) != 0 {
+		return parts
+	}
+	return recipe
 }
 
 func (s *Server) rememberBaitRefillTx(ctx context.Context, tx *sql.Tx, rod, bait *store.Item, slots map[int64]rigComp) error {
