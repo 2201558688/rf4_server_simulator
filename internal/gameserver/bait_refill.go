@@ -255,12 +255,12 @@ func (s *Server) rememberBaitRefillTx(ctx context.Context, tx *sql.Tx, rod, bait
 }
 
 func (s *Server) refillSourceTx(ctx context.Context, tx *sql.Tx, uid int64, r slotBaitRefill) (*store.Item, error) {
-	const query = `SELECT ` + txItemCols + ` FROM item WHERE uid=? AND numeric_id=? AND container='backpack' AND COALESCE(rig_guid,'')='' AND qty>0`
+	const query = `SELECT ` + store.ItemCols + ` FROM item WHERE uid=? AND numeric_id=? AND container='backpack' AND COALESCE(rig_guid,'')='' AND qty>0`
 	if r.Slot.Category != catPVAStick {
-		return scanTxItem(tx.QueryRowContext(ctx, query+` AND COALESCE((SELECT mats_json FROM groundbait_recipe WHERE instance_guid=item.guid),'')=? ORDER BY created_ts,guid LIMIT 1`, uid, r.NumericID, r.Recipe))
+		return store.ScanItem(tx.QueryRowContext(ctx, query+` AND COALESCE((SELECT mats_json FROM groundbait_recipe WHERE instance_guid=item.guid),'')=? ORDER BY created_ts,guid LIMIT 1`, uid, r.NumericID, r.Recipe))
 	}
 	if r.PVASource != "" {
-		source, err := scanTxItem(tx.QueryRowContext(ctx, query+" AND guid=?", uid, r.NumericID, r.PVASource))
+		source, err := store.ScanItem(tx.QueryRowContext(ctx, query+" AND guid=?", uid, r.NumericID, r.PVASource))
 		if err != sql.ErrNoRows {
 			return source, err
 		}
@@ -281,7 +281,7 @@ func (s *Server) refillSourceTx(ctx context.Context, tx *sql.Tx, uid int64, r sl
 	}
 	defer rows.Close()
 	for rows.Next() {
-		row, err := scanTxItem(rows)
+		row, err := store.ScanItem(rows)
 		if err != nil {
 			return nil, err
 		}
