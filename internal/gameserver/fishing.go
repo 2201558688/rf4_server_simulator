@@ -603,7 +603,20 @@ func (s *Server) biteDelayInWeather(st *FishState, weather fishingWeather, now t
 	if len(bonuses) > 0 {
 		bonus = bonuses[0]
 	}
+	return s.biteDelayWithSettings(st, weather, now, bonus, s.effectiveBiteDelaySettings(st))
+}
+
+// scheduledBiteDelay 用同一份有效配置决定排期和钩型修正。固定秒数不随钩号变化。
+func (s *Server) scheduledBiteDelay(sess *Session, st *FishState, now time.Time, bonus fishingSkillBonus) float64 {
 	cfg := s.effectiveBiteDelaySettings(st)
+	delay := s.biteDelayWithSettings(st, sess.weatherAt(st.Loc, now), now, bonus, cfg)
+	if cfg.fixed <= 0 {
+		delay *= s.hookBiteDelayFactorForRig(sess.pushCtx(), sess.Userid, st.GearGuid)
+	}
+	return delay
+}
+
+func (s *Server) biteDelayWithSettings(st *FishState, weather fishingWeather, now time.Time, bonus fishingSkillBonus, cfg biteDelaySettings) float64 {
 	if cfg.fixed > 0 {
 		return math.Max(0.05, cfg.fixed)
 	}
@@ -3580,8 +3593,7 @@ func (s *Server) scheduleBiteStateWithHook(sess *Session, st *FishState, preserv
 			s.armBaitFirstCheckpointLocked(sess, st, now, 1, true)
 		}
 	} else {
-		delay := s.biteDelayInWeather(st, sess.weatherAt(st.Loc, now), now, bonus)
-		delay *= s.hookBiteDelayFactorForRig(sess.pushCtx(), sess.Userid, st.GearGuid)
+		delay := s.scheduledBiteDelay(sess, st, now, bonus)
 		// 路亚"操竿才给口"：玩家还没开始收线时不排 timer，等 14/7 里第一次出现
 		// 0x400 收线位，由 hFishingStep 调回来再排（见 lureWorking）。
 		if s.lureOneCastMode(st.RigType) && !lureWorking(st) {
