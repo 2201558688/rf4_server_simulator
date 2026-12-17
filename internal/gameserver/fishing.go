@@ -1468,6 +1468,10 @@ func (s *Server) rollFishForRig(ctx context.Context, uid int64, gearGUID, loc, b
 		groups = s.baitedHookSetsForRig(ctx, gearGUID, comps, c.rigType)
 	}
 	if len(groups) == 0 {
+		// 拆掉最后一枚自带钩后，单钩回退也不能给无钩拟饵派鱼。
+		if s.missingLureHooks(ctx, comps) {
+			return nil
+		}
 		if comps != nil {
 			c.baits = s.currentBaitsForRig(ctx, comps, c.rigType)
 		}
