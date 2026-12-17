@@ -227,7 +227,7 @@ func TestSlotBaitRefillRecipeAndReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.setStackCount(ctx, other, 8)
+	s.mustSetStackCount(t, other, 8)
 	if _, err := s.consumeBaitEvent(ctx, 1000001, rod, "recipe", []string{child}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -513,7 +513,7 @@ func TestSlotBaitRefillPVAAndNoSubstitution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.setStackCount(ctx, other, 3)
+	s.mustSetStackCount(t, other, 3)
 	change, err := s.reloadBaitForCast(ctx, 1000001, rod)
 	if err != nil || len(change.Updated) != 0 {
 		t.Fatalf("substituted unrelated bait: %+v %v", change, err)
@@ -573,7 +573,7 @@ func TestSlotBaitRefillPVAIngredientProportions(t *testing.T) {
 			t.Fatal(err)
 		}
 		// 从每堆只剩最后一根开始，确保下一次补装必须跨堆。
-		s.setStackCount(ctx, row, 1)
+		s.mustSetStackCount(t, row, 1)
 		return guid
 	}
 	const mix, add = "mix_groundpeas", "feedadds_bloodworms"
