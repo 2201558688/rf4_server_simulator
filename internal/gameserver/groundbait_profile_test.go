@@ -13,6 +13,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"rf4server/internal/logging"
+	"rf4server/internal/proto"
+	"rf4server/internal/wiregen"
 )
 
 // 从背包选干混合制棒，挂载拆分耗尽后，窝点仍应保留这一根里的配方。
@@ -154,6 +158,55 @@ func TestGroundbaitPVAVendingPreservesRepeatedMaterials(t *testing.T) {
 	}
 	if worms != 2 {
 		t.Fatalf("红虫应保留两份，实际用料 %s", raw)
+	}
+}
+
+func TestGroundbaitHandThrowCustomPVARecipe(t *testing.T) {
+	db := openRecipeTestDB(t)
+	s := newSkillsCraftServer(t, db)
+	ctx := t.Context()
+	const uid = int64(1000001)
+	if _, err := db.EnsureProfile(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+	setWeatherTestTunable(t, s, "groundbait_enabled", "1")
+	mats := []string{"mix_groundpeas", "feedadds_corn", "aroma_vanila"}
+	dry := feedTestSeed(t, s, uid, "feed_dry", 2, mats)
+	net := feedTestSeed(t, s, uid, "hvz_pva_material", 2, nil)
+	body, ok := hCraft(economyTestCtx(s, uid, craftTreeWithSlots("craft_feed_pva_s", []craftSlot{
+		{ItemID: "craft_mat_feed_dry", GUID: dry.GUID},
+		{ItemID: "craft_feed_pva_material", GUID: net.GUID},
+	}, 1)))
+	if !ok {
+		t.Fatal("未处理 PVA 制作")
+	}
+	resp := decodeTreeValue(t, s, body)
+	if resp.Fields[0].U32() != 1 {
+		t.Fatal("制作 PVA 失败")
+	}
+	stick := treeRootGUID(resp.Fields[1].Val.Items[0])
+	st := s.stateFor(uid)
+	st.mu.Lock()
+	st.Loc, st.CastPosX, st.CastPosZ, st.HasCastPos, st.Spot = "gb-test-loc", 100, 100, true, 7
+	st.PosX, st.PosZ, st.HasPos = 60, 60, true
+	st.mu.Unlock()
+
+	sess, _ := newTunnelProbe(t, s)
+	req := rigRequestTree(t, proto.Guid(stick),
+		wiregen.MustMakeObj("olieodeoaof", map[int]*proto.Value{0: proto.F32(6.1), 3: proto.StrVal("gb-test-loc")}))
+	hctx := &Ctx{Sess: sess, Main: 12, Sub: 1, CallID: 9301, Tree: req,
+		DecodeOK: true, ExpectResponse: false, Log: logging.Discard()}
+	hHandThrowGroundbait(hctx)
+
+	var raw string
+	if err := db.SQL.QueryRowContext(ctx, "SELECT materials_json FROM groundbait_deposit WHERE uid=? AND channel='hand'", uid).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	got := groundbaitDecodeMaterials(raw)
+	slices.Sort(got)
+	slices.Sort(mats)
+	if !slices.Equal(got, mats) {
+		t.Fatalf("手抛 PVA 入水材料 = %v，期望 %v", got, mats)
 	}
 }
 

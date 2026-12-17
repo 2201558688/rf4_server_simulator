@@ -745,7 +745,7 @@ func (s *Server) consumeBaitEvent(ctx context.Context, uid int64, rod, event str
 		if cast && (def.Category == catGroundbaitMix || def.Category == catPVAStick) {
 			use := groundbaitUse{ItemID: def.ItemID, Units: 1, Category: def.Category, GUID: row.GUID}
 			if def.Category == catPVAStick {
-				use.Materials, err = pvaCastMaterialsTx(ctx, tx, row)
+				use.Materials, err = pvaCastMaterials(ctx, tx, row)
 				if err != nil {
 					return out, err
 				}

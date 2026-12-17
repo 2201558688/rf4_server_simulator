@@ -273,7 +273,7 @@ func (sess *Session) advanceGroundbaitClock() {
 
 // 背包制棒的扣料记录只有干混合与网袋，配方在内嵌的干混合实例里。
 // 展示数组会合并同名添加剂，原料种类吻合时用制作账还原各自份数。
-func pvaCastMaterialsTx(ctx context.Context, tx *sql.Tx, row *store.Item) ([]string, error) {
+func pvaCastMaterials(ctx context.Context, q feedRecipeQuery, row *store.Item) ([]string, error) {
 	fields, err := FieldsFromJSON(row.FieldsJSON)
 	if err != nil || row.TypeID != 145 || len(fields) < 2 {
 		return nil, nil
@@ -292,7 +292,7 @@ func pvaCastMaterialsTx(ctx context.Context, tx *sql.Tx, row *store.Item) ([]str
 		guid = row.GUID // 贩卖机直接制棒，实际配料记在成品上。
 	}
 	var raw string
-	err = tx.QueryRowContext(ctx, "SELECT mats_json FROM groundbait_recipe WHERE instance_guid=?", guid).Scan(&raw)
+	err = q.QueryRowContext(ctx, "SELECT mats_json FROM groundbait_recipe WHERE instance_guid=?", guid).Scan(&raw)
 	if err != nil && err != sql.ErrNoRows {
 		return nil, err
 	}
@@ -310,7 +310,7 @@ func pvaCastMaterialsTx(ctx context.Context, tx *sql.Tx, row *store.Item) ([]str
 	return recorded, nil
 }
 
-// 手抛、打窝竿和弹弓通过物品实例查找用料。
+// 打窝竿和弹弓等通过物品实例查找用料；PVA 的嵌入配方由调用方先读取。
 func (s *Server) groundbaitDeposit(ctx context.Context, uid int64, loc string, x, z float64, hasPos bool,
 	spot uint64, itemID string, portions float64, channel, txnGuid, instanceGUID string) {
 	s.depositGroundbaitUse(ctx, uid, loc, x, z, hasPos, spot,
