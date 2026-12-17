@@ -573,7 +573,7 @@ func TestSlotBaitRefillPVAIngredientProportions(t *testing.T) {
 			t.Fatal(err)
 		}
 		// 从每堆只剩最后一根开始，确保下一次补装必须跨堆。
-		s.setStackCount(ctx, row, 1)
+		s.mustSetStackCount(t, row, 1)
 		return guid
 	}
 	const mix, add = "mix_groundpeas", "feedadds_bloodworms"
