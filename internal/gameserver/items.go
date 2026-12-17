@@ -218,26 +218,27 @@ func stackQtyFieldIdx(class string) int {
 	return fieldIdxByCS(class, csQty)
 }
 
-// setStackCountFields 把计件物品的剩余件数写进字段：csQty 是通用库存的权威槽，
-// metaQtyFamily 家族类同时还要写 meta 主槽（dnmfciolgep）——setItemQty 是双写的，
-// setStackCount/setStackCountTx 若只写单槽，家族行的两槽会脱节，堆叠整理的
-// 一致性断言（item_stack_consolidation 要求 itemQtyValue == item.qty）就会把
-// 正常行判成「数量字段不一致」。写不进去返回 false。
+// setStackCountFields 按绝对件数同步库存槽、meta 数量和成品窝料显示镜像。
+// 先检查整个布局，避免只写入其中一个槽。
 func setStackCountFields(class string, fields []proto.Field, count int64) bool {
-	if count < 0 {
-		count = 0
-	}
-	idx := stackQtyFieldIdx(class)
-	if idx < 0 || idx >= len(fields) {
+	if stackQtyFieldIdx(class) < 0 || validateQtyFields(class, fields) != nil {
 		return false
 	}
-	fields[idx].Num = ptrU64(uint64(count))
-	if metaQtyFamily(class) {
-		if m := itemQtyFieldIdx(class); m >= 0 && m < len(fields) && m != idx {
-			fields[m].Num = ptrU64(uint64(count))
+	return setItemQty(class, fields, uint64(max(count, 0)))
+}
+
+// setItemQty 写入的主槽和镜像都必须可写。旧存档中值为空的显示槽仍可补齐。
+func validateQtyFields(class string, fields []proto.Field) error {
+	primary := itemQtyFieldIdx(class)
+	if primary < 0 {
+		return fmt.Errorf("缺少数量字段")
+	}
+	for _, idx := range []int{primary, qtyMirrorIdx(class)} {
+		if idx >= 0 && (idx >= len(fields) || fields[idx].Op != fieldOpAt(class, idx)) {
+			return fmt.Errorf("数量字段 f%d 无效", idx)
 		}
 	}
-	return true
+	return nil
 }
 
 // itemStackQtyValue 与 stackQtyFieldIdx 配套的「剩余件数」读取：券读 dnmfciolgep，
@@ -274,9 +275,7 @@ func qtyMirrorIdx(class string) int {
 }
 
 // ensureFeedMixQty 把成品窝料的数量槽对齐行数量：setItemQty 双写权威槽
-// ljnnpokapig（csQty）与 UI 镜像 dnmfciolgep。只动 wire 不落库——合成路径
-// setStackCountFields 对非 metaQtyFamily 家族只单写 stackQty 槽，镜像槽
-// 落库为 null（存量毒行甚至两槽皆 null），树层补齐即可，存量行自动治愈。
+// ljnnpokapig（csQty）与 UI 镜像 dnmfciolgep。只动 wire，为存量行补齐缺失值。
 // f0..f2 成分数组槽的 null 物化不在本函数——那是 #537 projectFeedRecipe
 // 的职责（注册表码 50/52/51），此处不重复。
 func ensureFeedMixQty(it *store.Item, fields []proto.Field) {
@@ -1705,10 +1704,8 @@ func stackGrantFields(row *store.Item, units int64, merged bool) (int64, string,
 	if !ok {
 		return 0, "", fmt.Errorf("缺少剩余数量")
 	}
-	for _, idx := range []int{itemQtyFieldIdx(class), qtyMirrorIdx(class)} {
-		if idx >= 0 && (idx >= len(fields) || fields[idx].Op != fieldOpAt(class, idx)) {
-			return 0, "", fmt.Errorf("数量字段 f%d 无效", idx)
-		}
+	if err := validateQtyFields(class, fields); err != nil {
+		return 0, "", err
 	}
 	limit := bundleQuantityLimit(class)
 	var qty int64
