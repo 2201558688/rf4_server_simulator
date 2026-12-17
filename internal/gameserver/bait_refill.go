@@ -30,6 +30,16 @@ type slotBaitRefill struct {
 // PVA 的制作记录可能只含干混合和网袋。按客户端展示的配方比较，
 // 保留碎饵来源，忽略干混合实例 GUID、制作时间和添加剂排列顺序。
 func pvaIngredients(feed *proto.Value) [][3]string {
+	ingredients := pvaRecipeParts(feed)
+	for _, part := range ingredients {
+		if part[1] == "crushed_boils" && part[2] == "" {
+			return nil // 可计算窝料食性，但缺少原饵名称时不能判定另一堆的口味相同。
+		}
+	}
+	return ingredients
+}
+
+func pvaRecipeParts(feed *proto.Value) [][3]string {
 	if feed == nil || feed.Kind != proto.KindObj || feed.TypeID != 120 || len(feed.Fields) < 12 ||
 		!validFeedArray(feed.Fields[0].Val, "50", 121) || len(feed.Fields[0].Val.Items) == 0 ||
 		!validFeedArray(feed.Fields[1].Val, "52", 123) || !validFeedArray(feed.Fields[2].Val, "51", 122) {
@@ -44,9 +54,6 @@ func pvaIngredients(feed *proto.Value) [][3]string {
 			part := [3]string{group, item.Fields[0].StrOr()}
 			if len(item.Fields) > 1 {
 				part[2] = item.Fields[1].StrOr()
-			}
-			if part[1] == "crushed_boils" && part[2] == "" {
-				return nil // 旧碎饵缺少原饵名称，不能确定口味相同。
 			}
 			ingredients = append(ingredients, part)
 		}
