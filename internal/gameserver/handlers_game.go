@@ -405,7 +405,8 @@ func build800(f0, f1, f2 *proto.Value) *proto.Value {
 	})
 }
 
-// 3/31 的 GUID 段包含读取或构树失败的物品，不能从成功的树反推。
+// loadContainerItemTrees 按查询顺序构树。3/31 的 f2 需要原始 GUID，
+// 即使某件物品读取或构树失败，也只跳过它的物品树。
 func (s *Server) loadContainerItemTrees(ctx context.Context, uid int64, containers []string,
 	build func(context.Context, *store.Item) (*proto.Value, error)) (*proto.Value, []string) {
 	rows, guids, err := s.DB.ListSnapshotItems(ctx, uid, containers)
@@ -426,7 +427,8 @@ func (s *Server) loadContainerItemTrees(ctx context.Context, uid int64, containe
 	return trees, guids
 }
 
-// 3/30 与世界交互分段发送背包、装备，保留各自的编码失败处理。
+// encodeBackpackRigSnapshot 供 3/30 和世界交互共用，保留背包与装备
+// 分别查询和编码失败处理。
 func (s *Server) encodeBackpackRigSnapshot(sess *Session) ([]byte, error) {
 	ctx := sess.pushCtx()
 	bp, _ := s.loadContainerItemTrees(ctx, sess.Userid, []string{"backpack"}, s.ItemToTree)
@@ -1711,7 +1713,9 @@ func hFishingHooked(ctx *Ctx) ([]byte, bool) {
 	// 全树同步是否会把客户端刚建立的搏鱼目标重建掉。
 	if srv.tunableF("fight_hook_full_sync", 1) != 0 {
 		fightExtras := make([]string, 0, 4)
-		ids := srv.rigGearIDs(srv.dbCtx(), ctx.Sess.Userid, gear)
+		dbCtx, cancelDB := newDBContext()
+		ids := srv.rigGearIDs(dbCtx, ctx.Sess.Userid, gear)
+		cancelDB()
 		for _, g := range []string{ids.ReelGUID, ids.LeaderGUID, ids.LeadcoreGUID, ids.ConnectorGUID} {
 			if g != "" {
 				fightExtras = append(fightExtras, g)
@@ -1978,7 +1982,9 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 			}
 		}
 		// 这一尾鱼的渔轮账到此为止，先落库再排下一尾。
-		srv.settleFightReelWearState(srv.dbCtx(), st, ctx.Sess.Userid, "14/12")
+		dbCtx, cancelDB := newDBContext()
+		srv.settleFightReelWearState(dbCtx, st, ctx.Sess.Userid, "14/12")
+		cancelDB()
 		// 多钩：当前这条走了，队列里还有就立刻接管，不重新排咬钩。
 		if next := srv.promoteAfterActiveGone(st); next != nil {
 			ctx.Log.Info("14/12 多钩接管下一条", "rod", shortGUID(rodGUID),
@@ -2009,7 +2015,9 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 	st.CastActive = false
 	st.mu.Unlock()
 	// 脱钩同样是这一竿的终局：渔轮发热账当场落库。
-	srv.settleFightReelWearState(srv.dbCtx(), st, ctx.Sess.Userid, "14/12")
+	dbCtx, cancelDB := newDBContext()
+	srv.settleFightReelWearState(dbCtx, st, ctx.Sess.Userid, "14/12")
+	cancelDB()
 	if hooked && pending != nil && !alreadyResolved {
 		srv.bumpFishingCounter(ctx.Sess.Userid, "escapes")
 		srv.recordHuntEscape(ctx.Sess.pushCtx(), ctx.Sess.Userid, loc, spot, pending)
@@ -2129,7 +2137,9 @@ func registerSessionHandlers(d *Dispatch) {
 // rarityOf25 取鱼种稀有度（ecknbkpeeji.f4，jmpghlofkoc：0 普通 1 稀有 2 超稀有）。
 // 结算卡与图鉴按它渲染紫/粉标（icn_rare_* / icn_very_rare_*），缺省为普通。
 func (s *Server) rarityOf25(fishKey string) int64 {
-	return s.DB.SpeciesRarity(s.dbCtx(), fishKey)
+	dbCtx, cancelDB := newDBContext()
+	defer cancelDB()
+	return s.DB.SpeciesRarity(dbCtx, fishKey)
 }
 
 func buildKeepnet25(e *store.KeepnetEntry, levelKey string, rarity int64, modelKey string) *proto.Value {
