@@ -1,5 +1,5 @@
 param([switch]$OfflineTools)
-# 构建 Windows 服务端程序，输出到 bin/。OFCL launcher/join 由发布流程嵌入。
+# 构建 Windows 服务端程序，输出到 bin/。RF4HUB launcher/join 由发布流程嵌入。
 $ErrorActionPreference = "Stop"
 
 $version = Get-Date -Format "yyyyMMddHHmmss"
