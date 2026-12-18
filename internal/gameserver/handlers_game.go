@@ -242,9 +242,16 @@ func hItemDetails(ctx *Ctx) ([]byte, bool) {
 		}
 		ctx.Log.Info("4/5 奖赏容器", "uid", ctx.Sess.Userid, "requested", len(guids), "matched", len(out.Items))
 	} else if containers := nativeInventoryContainers(container); containers != nil {
+		byGUID, err := srv.DB.ItemsByGUIDs(cctx, ctx.Sess.Userid, guids)
+		if err != nil {
+			srv.log.Warn("4/5 读取物品详情不完整", "err", err)
+		}
 		for _, g := range guids {
-			row, err := srv.DB.GetItemByGUID(cctx, g)
-			if err != nil || row == nil || row.UID != ctx.Sess.Userid || !inventoryContainerMatches(row.Container, containers) {
+			if cctx.Err() != nil {
+				break
+			}
+			row := byGUID[g]
+			if row == nil || !inventoryContainerMatches(row.Container, containers) {
 				continue
 			}
 			tree, terr := srv.ItemToTree(cctx, row)
@@ -398,31 +405,41 @@ func build800(f0, f1, f2 *proto.Value) *proto.Value {
 	})
 }
 
+// 3/31 的 GUID 段包含读取或构树失败的物品，不能从成功的树反推。
+func (s *Server) loadContainerItemTrees(ctx context.Context, uid int64, containers []string,
+	build func(context.Context, *store.Item) (*proto.Value, error)) (*proto.Value, []string) {
+	rows, guids, err := s.DB.ListSnapshotItems(ctx, uid, containers)
+	if err != nil {
+		s.log.Warn("读取容器快照不完整", "containers", containers, "err", err)
+	}
+	trees := proto.Args(proto.S("61"))
+	trees.Items = make([]*proto.Value, 0, len(rows))
+	for i, row := range rows {
+		rows[i] = nil // 随构树释放已处理行的大字段。
+		if ctx.Err() != nil {
+			break
+		}
+		if tree, err := build(ctx, row); err == nil {
+			trees.Items = append(trees.Items, tree)
+		}
+	}
+	return trees, guids
+}
+
+// 3/30 与世界交互分段发送背包、装备，保留各自的编码失败处理。
+func (s *Server) encodeBackpackRigSnapshot(sess *Session) ([]byte, error) {
+	ctx := sess.pushCtx()
+	bp, _ := s.loadContainerItemTrees(ctx, sess.Userid, []string{"backpack"}, s.ItemToTree)
+	rg, _ := s.loadContainerItemTrees(ctx, sess.Userid, []string{"rig"}, s.ItemToTree)
+	return proto.EncodeValue(build800(bp, rg, proto.Null()), sess.Table())
+}
+
 func hRigSyncBackpack(ctx *Ctx) ([]byte, bool) {
 	srv := ctx.Sess.Srv
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
-	cctx := ctx.Sess.pushCtx()
-	bp := proto.Args(proto.S("61"))
-	rg := proto.Args(proto.S("61"))
-	guids, _ := srv.DB.ItemGUIDsByContainers(cctx, ctx.Sess.Userid, []string{"backpack"})
-	for _, g := range guids {
-		if row, err := srv.DB.GetItemByGUID(cctx, g); err == nil {
-			if tree, terr := srv.ItemToTree(cctx, row); terr == nil {
-				bp.Items = append(bp.Items, tree)
-			}
-		}
-	}
-	rguids, _ := srv.DB.ItemGUIDsByContainers(cctx, ctx.Sess.Userid, []string{"rig"})
-	for _, g := range rguids {
-		if row, err := srv.DB.GetItemByGUID(cctx, g); err == nil {
-			if tree, terr := srv.ItemToTree(cctx, row); terr == nil {
-				rg.Items = append(rg.Items, tree)
-			}
-		}
-	}
-	body, err := proto.EncodeValue(build800(bp, rg, proto.Null()), ctx.Sess.Table())
+	body, err := srv.encodeBackpackRigSnapshot(ctx.Sess)
 	if err != nil {
 		return nil, false
 	}
@@ -434,16 +451,7 @@ func hRigSyncRig(ctx *Ctx) ([]byte, bool) {
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
-	cctx := ctx.Sess.pushCtx()
-	rg := proto.Args(proto.S("61"))
-	rguids, _ := srv.DB.ItemGUIDsByContainers(cctx, ctx.Sess.Userid, []string{"rig"})
-	for _, g := range rguids {
-		if row, err := srv.DB.GetItemByGUID(cctx, g); err == nil {
-			if tree, terr := srv.ItemToTree(cctx, row); terr == nil {
-				rg.Items = append(rg.Items, tree)
-			}
-		}
-	}
+	rg, rguids := srv.loadContainerItemTrees(ctx.Sess.pushCtx(), ctx.Sess.Userid, []string{"rig"}, srv.ItemToTree)
 	ga := proto.GuidArr(rguids)
 	body, err := proto.EncodeValue(build800(proto.Null(), rg, ga), ctx.Sess.Table())
 	if err != nil {
