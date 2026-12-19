@@ -2,7 +2,6 @@ package gameserver
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"math"
 	"sort"
@@ -794,19 +793,27 @@ func (s *Session) appendFightHookLureTrees(ctx context.Context, items []*proto.V
 			seen[item.Fields[idx].GuidHex()] = true
 		}
 	}
-	rows := make([]*store.Item, 0, len(keys))
-	numIDs := make([]int64, 0, len(keys))
+	candidateGUIDs := make([]string, 0, len(keys))
+	seenCandidates := make(map[string]struct{}, len(keys))
 	for _, key := range keys {
 		comp := comps[key]
 		if comp.GUID == "" || seen[comp.GUID] {
 			continue
 		}
-		// ErrNoRows = 组件引用的物品行不存在（断件重算窗口的悬空引用），
-		// 跳过该组件；其余数据库错误向上返回、整帧放弃。
-		row, rerr := s.Srv.DB.GetItemByGUID(ctx, comp.GUID)
-		if rerr != nil && rerr != sql.ErrNoRows {
-			return nil, rerr
+		if _, ok := seenCandidates[comp.GUID]; ok {
+			continue
 		}
+		seenCandidates[comp.GUID] = struct{}{}
+		candidateGUIDs = append(candidateGUIDs, comp.GUID)
+	}
+	byGUID, rerr := s.Srv.DB.ItemsByGUIDs(ctx, s.Userid, candidateGUIDs)
+	if rerr != nil {
+		return nil, rerr
+	}
+	rows := make([]*store.Item, 0, len(candidateGUIDs))
+	numIDs := make([]int64, 0, len(keys))
+	for _, guid := range candidateGUIDs {
+		row := byGUID[guid]
 		if row == nil || row.UID != s.Userid {
 			continue
 		}
