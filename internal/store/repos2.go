@@ -472,6 +472,20 @@ func (d *DB) itemGUIDs(ctx context.Context, q string, args ...any) ([]string, er
 	return out, rows.Err()
 }
 
+func scanItemsTolerant(rows *sql.Rows) ([]*Item, error) {
+	var out []*Item
+	for rows.Next() {
+		it := &Item{}
+		var guid sql.NullString
+		if err := it.scan(rows, &guid); err != nil || !guid.Valid {
+			continue
+		}
+		it.GUID = guid.String
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
 // ListSnapshotItems 按 ItemGUIDsByContainers 的顺序返回可读实例和全部 GUID。
 // 即使个别实例损坏，调用方仍可使用部分结果，3/31 需要保留损坏行的 GUID。
 func (d *DB) ListSnapshotItems(ctx context.Context, uid int64, containers []string) ([]*Item, []string, error) {
