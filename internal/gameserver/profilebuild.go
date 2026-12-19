@@ -918,13 +918,30 @@ func (s *Session) Push4_22ItemGUIDs(guids []string) {
 	defer cancel()
 	var trees []*proto.Value
 	seen := map[string]bool{}
+	candidates := make([]string, 0, len(guids))
 	for _, g := range guids {
 		if g == "" || seen[g] {
 			continue
 		}
 		seen[g] = true
-		row, err := s.Srv.DB.GetItemByGUID(pctx, g)
-		if err != nil || row == nil || row.UID != s.Userid {
+		candidates = append(candidates, g)
+	}
+	byGUID, batchErr := s.Srv.DB.ItemsByGUIDs(pctx, s.Userid, candidates)
+	if batchErr != nil {
+		// Push4_22ItemGUIDs is deliberately tolerant. A broken optional item
+		// should not suppress the other updates, so retain the old per-item
+		// fallback when the batch query fails.
+		byGUID = make(map[string]*store.Item, len(candidates))
+		for _, g := range candidates {
+			row, err := s.Srv.DB.GetItemByGUID(pctx, g)
+			if err == nil && row != nil && row.UID == s.Userid {
+				byGUID[g] = row
+			}
+		}
+	}
+	for _, g := range candidates {
+		row := byGUID[g]
+		if row == nil || row.UID != s.Userid {
 			continue
 		}
 		tree, err := s.Srv.ItemToTree(pctx, row)
