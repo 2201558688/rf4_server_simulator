@@ -15,13 +15,27 @@ import (
 	"rf4server/internal/store"
 )
 
+// Runtime 是主服扩展可以使用的共享运行时。
+//
+// 扩展通过 Hooks.Configure 安装在存档修复和隧道监听之前，复用主服已经
+// 打开的数据库与观测服务，不需要自己复制一套进程生命周期。
+type Runtime struct {
+	DB      *store.DB
+	Metrics *metrics.Server
+	Server  *gameserver.Server
+}
+
 // Hooks 只参与启动装配。零值使用原版主服。
 type Hooks struct {
 	// AfterMigrate 在主库迁移后、主服加载缓存前安装扩展内容。
 	AfterMigrate func(context.Context, *store.DB) error
-	// Configure 在 SetDB 后、存档修复和监听前绑定运行时。即使同时返回错误，
-	// 非空清理函数也会在取消扩展上下文后、关闭数据库前执行一次。
+	// Configure 在 SetDB 后、存档修复和监听前绑定运行时。保留此签名以兼容
+	// 现有扩展，即使同时返回错误，非空清理函数也会在取消扩展上下文后、
+	// 关闭数据库前执行一次。
 	Configure func(context.Context, *gameserver.Server) (cleanup func(), err error)
+	// ConfigureRuntime 是新扩展的首选入口，除主服实例外还提供共享数据库和
+	// 观测服务。与 Configure 同时设置时优先使用 ConfigureRuntime。
+	ConfigureRuntime func(context.Context, Runtime) (cleanup func(), err error)
 }
 
 // Run 持有观测服务、数据库和隧道监听器，返回前完成清理。调用方只负责进程信号。
@@ -64,9 +78,16 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, hooks Hooks)
 	if ctx.Err() != nil {
 		return nil
 	}
-	if hooks.Configure != nil {
+	if hooks.Configure != nil || hooks.ConfigureRuntime != nil {
 		runtimeCtx, cancel := context.WithCancel(ctx)
-		cleanup, err := hooks.Configure(runtimeCtx, srv)
+		var cleanup func()
+		if hooks.ConfigureRuntime != nil {
+			cleanup, err = hooks.ConfigureRuntime(runtimeCtx, Runtime{
+				DB: db, Metrics: obs, Server: srv,
+			})
+		} else {
+			cleanup, err = hooks.Configure(runtimeCtx, srv)
+		}
 		defer func() {
 			cancel()
 			if cleanup != nil {
