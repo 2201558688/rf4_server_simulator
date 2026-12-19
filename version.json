@@ -9,11 +9,11 @@
     "download_mirror_url": "https://gh-proxy.com/https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/download/v0.1.13/rf4_server_simulator-v0.1.13-windows-amd64.zip"
   },
   "preview": {
-    "version": "preview-20261219T102551Z-232f78e",
-    "build_ts": "20261219102551",
-    "released_at": "2026-12-19T10:26:43Z",
-    "notes_url": "https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/tag/preview-20261219T102551Z-232f78e",
+    "version": "preview-20261219T103824Z-a29cbbf",
+    "build_ts": "20261219103824",
+    "released_at": "2026-12-19T10:39:16Z",
+    "notes_url": "https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/tag/preview-20261219T103824Z-a29cbbf",
     "download_url": "https://github.com/OpenFisherCommunity/rf4_server_simulator/releases",
-    "download_mirror_url": "https://gh-proxy.com/https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/download/preview-20261219T102551Z-232f78e/rf4_server_simulator-preview-20261219T102551Z-232f78e-windows-amd64.zip"
+    "download_mirror_url": "https://gh-proxy.com/https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/download/preview-20261219T103824Z-a29cbbf/rf4_server_simulator-preview-20261219T103824Z-a29cbbf-windows-amd64.zip"
   }
 }
