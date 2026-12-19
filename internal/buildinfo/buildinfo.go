@@ -1,7 +1,31 @@
 // Package buildinfo 由 -ldflags 注入版本信息。
 package buildinfo
 
-import "strings"
+import (
+	_ "embed"
+	"encoding/json"
+	"strings"
+)
+
+//go:embed host.json
+var hostJSON string
+
+// HostContract describes the extension hooks compiled into this server.
+// Packaging and source consumers read the same tracked host.json.
+type HostContract struct {
+	HostAPI      string   `json:"hostApi"`
+	GameVersion  string   `json:"gameVersion"`
+	Capabilities []string `json:"capabilities"`
+}
+
+// Host returns a private snapshot for a new process metrics server.
+func Host() HostContract {
+	var h HostContract
+	if err := json.Unmarshal([]byte(hostJSON), &h); err != nil {
+		panic(err) // malformed embedded build input
+	}
+	return h
+}
 
 var (
 	Version   = "dev"
