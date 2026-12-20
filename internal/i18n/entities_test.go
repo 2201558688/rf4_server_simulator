@@ -28,6 +28,28 @@ func TestEntityNamesUseTheirCatalog(t *testing.T) {
 	}
 }
 
+func TestFishNamesPortuguese(t *testing.T) {
+	names := FishNames("pt")
+	if names["c.roach"] != "Pardelha Comum" {
+		t.Fatalf("c.roach = %q", names["c.roach"])
+	}
+	if ItemNames("pt")["worm_01"] != "Minhoca" {
+		t.Fatalf("worm_01 = %q", ItemNames("pt")["worm_01"])
+	}
+	if ItemNames("pt")["papermap_ladoga_01"] != "Mapa de Ladoga" {
+		t.Fatalf("papermap_ladoga_01 = %q", ItemNames("pt")["papermap_ladoga_01"])
+	}
+	if ItemNames("pt")["aroma_aniseoil"] != "Óleo De Anis" {
+		t.Fatalf("aroma_aniseoil = %q", ItemNames("pt")["aroma_aniseoil"])
+	}
+	if BaitNames("pt")["红蚯蚓"] != "Minhoca vermelha" {
+		t.Fatalf("红蚯蚓 = %q", BaitNames("pt")["红蚯蚓"])
+	}
+	if BaitNames("pt")["椰子和奶油类"] != "Coco e creme" {
+		t.Fatalf("椰子和奶油类 = %q", BaitNames("pt")["椰子和奶油类"])
+	}
+}
+
 func TestCarpNamesByFishKey(t *testing.T) {
 	for _, tc := range []struct{ language, carp, commonCarp string }{
 		{"zh", "普通鲤鱼", "三花鲤鱼"},
@@ -40,6 +62,22 @@ func TestCarpNamesByFishKey(t *testing.T) {
 		}
 		if got := names["common_carp"]; got != tc.commonCarp {
 			t.Errorf("%s common_carp = %q, want %q", tc.language, got, tc.commonCarp)
+		}
+	}
+}
+
+func TestHerringNamesByFishKey(t *testing.T) {
+	for _, tc := range []struct{ language, chaHerring, cHerring string }{
+		{"zh", "长体西鯡", "里海西鲱"},
+		{"ru", "Сельдь черноморская", "Пузанок каспийский"},
+		{"en", "Pontic shad", "Black-spined Herring"},
+	} {
+		names := FishNames(tc.language)
+		if got := names["cha_herring"]; got != tc.chaHerring {
+			t.Errorf("%s cha_herring = %q, want %q", tc.language, got, tc.chaHerring)
+		}
+		if got := names["c_herring"]; got != tc.cHerring {
+			t.Errorf("%s c_herring = %q, want %q", tc.language, got, tc.cHerring)
 		}
 	}
 }
