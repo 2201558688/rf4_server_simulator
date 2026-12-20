@@ -161,6 +161,23 @@ func TestFishQueryHelpWaitNotice(t *testing.T) {
 	}
 }
 
+func TestFishQueryPortugueseReplyHasNoChinese(t *testing.T) {
+	result := &FishQueryResponse{Plans: []FishQueryPlan{
+		{MapName: "Rio Tunguska", Bait: "worm_01", BaitName: "蚯蚓", RigType: 1, RigName: "浮钓", TheoreticalPerHour: 12.5, EquivalentBaits: 2},
+	}}
+	result.Plans[0].BaitName = "Minhoca"
+	got := formatFishQueryReplyLang("pt", "Pardelha Comum", result)
+	if strings.ContainsAny(got, "当前地图理论条小时路亚手杆底钓【】") {
+		t.Fatalf("portuguese reply still has Chinese chrome: %s", got)
+	}
+	if !strings.Contains(got, "Pardelha Comum") || !strings.Contains(got, "Minhoca") || !strings.Contains(got, "peixes/hora") {
+		t.Fatalf("portuguese reply missing expected text: %s", got)
+	}
+	if fishQueryCopyFor("pt").isHelp("ajuda") == false || fishQueryCopyFor("zh").isHelp("帮助") == false {
+		t.Fatal("help aliases missing")
+	}
+}
+
 func TestFishQueryReplyExplanationsMovedToHelp(t *testing.T) {
 	result := &FishQueryResponse{WaterFiltered: true, Plans: []FishQueryPlan{{MapName: "铜湖", BaitName: "饵", RigType: 5, CoordinateKind: "inland_region", Region: &FishQueryRegion{MinX: 40, MinZ: 48, MaxX: 48, MaxZ: 56}}}}
 	got := formatFishQueryReply("绯写锦鲤", result)
@@ -214,6 +231,40 @@ func TestFishQuerySpeciesOnlyCommands(t *testing.T) {
 				t.Fatalf("extra grade argument is still accepted: %q", got)
 			}
 		})
+	}
+}
+
+func TestFishQueryPortugueseMultiWordNames(t *testing.T) {
+	s, db := seedBaitWeightTest(t)
+	const uid int64 = 1000001
+	const mapKey = "level_015_tunguska"
+	if _, err := db.SQL.Exec(`UPDATE loc_alias SET alias=? WHERE alias='level_900_rules'`, mapKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.EnsureProfile(t.Context(), uid); err != nil {
+		t.Fatal(err)
+	}
+	s.setLevel(uid, mapKey)
+	setChatTestLanguage(t, s, "pt")
+	sess := &Session{Srv: s, Userid: uid}
+	for _, input := range []string{
+		"Pardelha Comum",
+		"Pardelha Comum rules-test",
+		"consultar Pardelha Comum rules-test",
+		"Consultar Pardelha Comum " + mapKey,
+	} {
+		t.Run(input, func(t *testing.T) {
+			got := s.fishQueryReply(t.Context(), sess, input)
+			if !strings.HasPrefix(got, "rules-test · Pardelha Comum\n[") || !strings.Contains(got, "peixes/hora") {
+				t.Fatalf("Portuguese multi-word query returned %q", got)
+			}
+		})
+	}
+	if got, want := s.fishQueryReply(t.Context(), sess, "Peixe branco amplo"), "Peixe branco amplo\n"+fishQueryPT.noPlan; got != want {
+		t.Fatalf("Peixe-prefixed fish name = %q; want %q", got, want)
+	}
+	if !strings.Contains(fishQueryPT.help, "Pardelha Comum level_015_tunguska") {
+		t.Fatalf("Portuguese help example is not a queryable name/map pair: %s", fishQueryPT.help)
 	}
 }
 
