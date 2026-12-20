@@ -6,7 +6,7 @@
 
 从选饵配竿、抛投搏鱼到交咖啡厅订单、做资格任务、收集奖杯，进度保存在自己的电脑上。你可以单人游玩，也可以在可信局域网里和朋友共用一套服务端。
 
-[下载 RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) · [独立服务端正式版](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) · [体验预览版](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) · [快速开始](#快速开始) · [交流社区](#交流社区) · [在线文档](https://openfishercommunity.github.io/rf4_server_simulator/) · [文档中心](docs/README.md)
+[下载 RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) · [独立服务端正式版](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) · [体验预览版](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) · [快速开始](#快速开始) · [交流社区](#交流社区) · [在线文档](https://openfishercommunity.github.io/rf4_server_simulator/) · [文档中心](docs/README.md) · [三种分发包与版本规则](docs/release-distributions.md)
 
 > 请自备 **RF4 4.0.25034** 客户端。项目免费开源，不提供游戏本体。维护者不售卖服务端、整合包或安装服务，也不接受充值、捐款或赞助。
 

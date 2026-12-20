@@ -31,7 +31,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
 
       - name: Vet
         run: go vet ./...
@@ -40,9 +40,10 @@ jobs:
         id: package
         env:
           RF4SS_CORE_ONLY: "1"
+          WITH_OFFLINE_TOOLS: "0"
         run: bash .github/scripts/build-preview.sh "$GITHUB_SHA"
 
-      - name: Retain keyless core independently of standalone assembly
+      - name: Retain keyless Core before resolving integrations
         uses: actions/upload-artifact@v4
         with:
           name: rf4ss-core
@@ -51,20 +52,25 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-      - name: Resolve latest RF4HUB preview package
-        id: rf4hub
+      # Hub and OFCM downloads are independent. Resolve them in parallel so
+      # the slower network fetch does not make the other wait.
+      - name: Resolve latest Hub and OFCM preview resources
+        id: dependencies
         env:
           RF4HUB_COMPATIBILITY_TOKEN: ${{ secrets.RF4HUB_COMPATIBILITY_TOKEN }}
-        run: bash .github/scripts/fetch-rf4hub-release.sh preview "$RUNNER_TEMP/rf4hub-preview.zip"
+          OFCM_COMPATIBILITY_TOKEN: ${{ secrets.OFCM_COMPATIBILITY_TOKEN }}
+        run: bash .github/scripts/fetch-distribution-dependencies.sh preview
 
-      - name: Assemble standalone server
+      - name: Build Hub and Hub Mod distributions
+        id: bundles
         env:
-          RF4HUB_PACKAGE: ${{ steps.rf4hub.outputs.package_path }}
-          RF4HUB_RELEASE_TAG: ${{ steps.rf4hub.outputs.release_tag }}
-          RF4HUB_ASSET_NAME: ${{ steps.rf4hub.outputs.asset_name }}
-          RF4HUB_SHA256: ${{ steps.rf4hub.outputs.sha256 }}
-          SERVER_STAGE: ${{ steps.package.outputs.stage }}
-        run: bash .github/scripts/finish-standalone.sh "$SERVER_STAGE"
+          RF4HUB_PACKAGE: ${{ steps.dependencies.outputs.package_path }}
+          CORE_PACKAGE: ${{ steps.package.outputs.core_path }}
+          OFCM_RELEASE_DIR: ${{ steps.dependencies.outputs.release_dir }}
+          BUNDLE_OUTPUT: ${{ steps.package.outputs.stage }}/../bundles
+          RF4SS_VERSION: ${{ steps.package.outputs.version }}
+          RF4SS_CHANNEL: preview
+        run: bash .github/scripts/package-release-bundles.sh "$RF4HUB_PACKAGE" "$CORE_PACKAGE" "$OFCM_RELEASE_DIR" "$BUNDLE_OUTPUT" "$RF4SS_VERSION" "$RF4SS_CHANNEL"
 
       - name: Publish preview release
         uses: softprops/action-gh-release@v2
@@ -73,9 +79,13 @@ jobs:
           name: RF4 Server Simulator ${{ steps.package.outputs.version }}
           body_path: ${{ steps.package.outputs.release_notes }}
           files: |
-            ${{ steps.package.outputs.asset_path }}
+            ${{ steps.package.outputs.core_path }}.sha256
             ${{ steps.package.outputs.core_path }}
             ${{ steps.package.outputs.stage }}/rf4ss-compatibility.json
+            ${{ steps.bundles.outputs.hub_path }}
+            ${{ steps.bundles.outputs.hub_mod_path }}
+            ${{ steps.bundles.outputs.hub_path }}.sha256
+            ${{ steps.bundles.outputs.hub_mod_path }}.sha256
           prerelease: true
 
       # 回写 version.json（preview 通道）供客户端更新检测；[skip ci] 防回环。
@@ -89,7 +99,7 @@ jobs:
           chmod 600 "$key_file"
           ssh-keyscan -H -p 443 ssh.github.com > "$RUNNER_TEMP/rf4-known-hosts"
           export GIT_SSH_COMMAND="ssh -p 443 -i $key_file -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/rf4-known-hosts -o StrictHostKeyChecking=yes"
-          bash .github/scripts/update-version-json.sh preview "${{ steps.package.outputs.version }}" "${{ steps.package.outputs.build_ts }}" "${{ steps.package.outputs.asset_name }}"
+          bash .github/scripts/update-version-json.sh preview "${{ steps.package.outputs.version }}" "${{ steps.package.outputs.build_ts }}" "${{ steps.bundles.outputs.hub_asset_name }}"
 
       # jsDelivr 对 @main 引用有最长约 12h 缓存；best-effort 清缓存，失败不阻塞。
       - name: Purge jsDelivr cache

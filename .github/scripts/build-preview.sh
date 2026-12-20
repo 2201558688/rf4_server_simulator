@@ -46,7 +46,8 @@ fi
 DIST="${ROOT}/dist/preview/${VERSION}"
 PACKAGE_NAME="rf4_server_simulator-${VERSION}-windows-amd64"
 STAGE="${DIST}/${PACKAGE_NAME}"
-ASSET_NAME="${PACKAGE_NAME}.zip"
+ASSET_NAME="RF4SS-Hub-${VERSION}-win-x64.zip"
+if [[ "${RF4SS_CORE_ONLY:-0}" != 1 ]]; then ASSET_NAME="${PACKAGE_NAME}.zip"; fi
 ASSET_PATH="${DIST}/${ASSET_NAME}"
 RELEASE_NOTES="${DIST}/release-notes.md"
 
@@ -113,18 +114,7 @@ cat > "${RELEASE_NOTES}" <<EOF
 - 构建时间（UTC）：${BUILD_TS}
 - 构建方式：GitHub Actions
 
-RF4SS-Core 附件仅供新版 Hub 自动安装。独立开服请选择 rf4_server_simulator 完整包。
-
-## 完整包内容
-
-- Windows x64 可执行程序与 launcher
-- 自动嵌入的 RF4HUB 客户端工具（launcher / join / join-config-key）
-- config.yaml 和 config.example.yaml
-- server_data 静态资产
-- certs 本地开发证书
-- README、LICENSE、docs
-- 快速开始.txt（玩家统一从 RF4 Hub 进入）
-- version.json（结构同仓库根：本次构建写进 preview 通道）
+$(python3 tools/distribution_notes.py "$VERSION" 4.0.25034 "$COMMIT_SHA" preview)
 
 ## 问题反馈
 
@@ -139,6 +129,7 @@ cp "${RELEASE_NOTES}" "${STAGE}/发布说明.md"
 
 CORE_PATH="$(python3 tools/package_core.py "$STAGE" "$VERSION" "$COMMIT_SHA" preview)"
 echo "CORE=$CORE_PATH"
+(cd "$DIST" && sha256sum "$(basename "$CORE_PATH")" > "$(basename "$CORE_PATH").sha256")
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   {
     echo "version=$VERSION"
