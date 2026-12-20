@@ -673,6 +673,7 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
 		}
 	}
 	sess.Srv.moveLocationMember(sess.Userid, oldLevel, key)
+	sess.SetState("chat.entered", key)
 	sess.rememberWeather(key, nowUnix)
 	// 兼容旧存档：只对 last_consume_ts=0 的历史已购行补启表；新购票已在
 	// 3/38 购买事务中启表。
@@ -756,6 +757,7 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
 		sess.Push2_1()
 	}
 	srv.moveLocationMember(uid, oldLevel, level)
+	sess.SetState("chat.entered", level)
 	sess.rememberWeather(level, nowUnix)
 	// 兼容旧存档：重登时补启 last_consume_ts=0 的历史已购行。
 	pushCtx, cancelPush = sess.newPushContext()
@@ -906,6 +908,8 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
 		return nil, true
 	}
 	st = srv.selectFishingRod(ctx.Sess.Userid, gear)
+	// 与 17/15 串行，避免读到旧档位后覆盖刚提交的在线速度。
+	st.mu.Lock()
 	// 未保存过 17/15 时按新竿 f5.f7 的默认值处理，避免客户端显示 15、
 	// 服务端判鱼却按 0（无 trolling 加成）导致状态不一致。
 	reelSpeed := defaultReelSpeed
@@ -917,7 +921,6 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
 	}
 	// 新竿/换钓组后的第一杆：先按实际竿行算 rigType 再做路亚族的重置与种子，
 	// 否则旧 st.RigType（0 或换钓组前的残留）会让第一杆丢种子（复审 P2）。
-	st.mu.Lock()
 	rodRow, tipRepaired, _ := srv.prepareCastRodLocked(ctx, st, gear)
 	st.GearGuid = gear
 	st.ReelSetting = reelSpeed
