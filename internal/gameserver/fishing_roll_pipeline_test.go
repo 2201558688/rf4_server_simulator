@@ -40,13 +40,13 @@ func TestRollPipelineDB(t *testing.T) {
 	}{
 		{name: "normal", next: 8010381174302647193, bites: 1, want: &RolledFish{Species: "c.roach", WeightG: 1186, Grade: 2, LengthM: 0.34523, FishGUID: "64181f0351a59ea7234450327d582996", BiteQuality: "solid", HookHoldP: 1}},
 		{name: "luck", cap: .42, luck: 1, next: 1511248768889155858, bites: 1, want: &RolledFish{Species: "c.roach", WeightG: 405, Grade: 2, LengthM: 0.26273, FishGUID: "9df350e029d2921c965568f00b62b7fe", BiteQuality: "solid", HookHoldP: 1}},
-		{name: "ratio", luck: 1, next: 6067682202614262490, bites: 1, want: &RolledFish{Species: "c.roach", WeightG: 643, Grade: 2, LengthM: 0.29548, FishGUID: "2b16818c96e29914351718ecda699f98", BiteQuality: "solid", HookHoldP: 1}},
+		{name: "ratio", luck: 1, next: 6067682202614262490, bites: 1, want: &RolledFish{Species: "c.roach", WeightG: 642, Grade: 2, LengthM: 0.29537, FishGUID: "2b16818c96e29914351718ecda699f98", BiteQuality: "solid", HookHoldP: 1}},
 		{name: "retry", cap: .5, next: 1511248768889155858, bites: 1, want: &RolledFish{Species: "c.roach", WeightG: 469, Grade: 2, LengthM: 0.27271, FishGUID: "9df350e029d2921c965568f00b62b7fe", BiteQuality: "solid", HookHoldP: 1}},
 		{name: "restore", next: 8010381174302647193, bites: 1, want: &RolledFish{Species: "c.roach", WeightG: 1186, Grade: 2, LengthM: 0.34523, FishGUID: "64181f0351a59ea7234450327d582996", BiteQuality: "solid", HookHoldP: 1}},
 		{name: "forced", next: 8010381174302647193, bites: 0, want: &RolledFish{Species: "frog", WeightG: 1625, Grade: 3, LengthM: 0.2515, FishGUID: "64181f0351a59ea7234450327d582996", BiteQuality: "solid", HookHoldP: 1}},
 		{name: "promised", next: 8010381174302647193, bites: 0, want: &RolledFish{Species: "c.roach", WeightG: 1186, Grade: 2, LengthM: 0.34523, FishGUID: "64181f0351a59ea7234450327d582996", BiteQuality: "solid", HookHoldP: 1}},
 		{name: "happy", next: 8010381174302647193, bites: 1, want: &RolledFish{Species: "c.roach", WeightG: 1186, Grade: 2, LengthM: 0.34523, FishGUID: "64181f0351a59ea7234450327d582996", BiteQuality: "solid", HookHoldP: 1}},
-		{name: "hunt", next: 6067682202614262490, bites: 1, want: &RolledFish{Species: "c.roach", WeightG: 141, Grade: 1, LengthM: 0.20093, FishGUID: "2b16818c96e29914351718ecda699f98", BiteQuality: "solid", HookHoldP: 1, HookSpawnMatched: true, HuntStageKnown: true, HuntLoc: "original", HuntSpot: 0x200000000}},
+		{name: "hunt", next: 6067682202614262490, bites: 1, want: &RolledFish{Species: "c.roach", WeightG: 120, Grade: 1, LengthM: 0.19286, FishGUID: "2b16818c96e29914351718ecda699f98", BiteQuality: "solid", HookHoldP: 1, HookSpawnMatched: true, HuntStageKnown: true, HuntLoc: "original", HuntSpot: 0x200000000}},
 		{name: "randomBite", next: 9096234990080600110, bites: 0, want: &RolledFish{Species: "c.roach", WeightG: 1186, Grade: 2, LengthM: 0.34523, FishGUID: "a7234450327d982996e02d5146589923", BiteQuality: "solid", HookHoldP: 1}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -101,6 +101,43 @@ func TestRollPipelineDB(t *testing.T) {
 				t.Fatal("预抽鱼仍需读取鱼群设置")
 			}
 			checkRollGolden(t, s, c, got, tt.want, tt.next, bites, tt.bites)
+		})
+	}
+}
+
+func TestRollPipelineWeightScale(t *testing.T) {
+	for _, mode := range []string{"grade_ratio_enabled", tunableTwoStageHuntEnabled, "fish_hunt_enabled", "natural"} {
+		t.Run(mode, func(t *testing.T) {
+			s, c := rollPipelineFixture(t)
+			c.uid, c.forcedSpecies = 731, "c.roach"
+			c.cache.settleStatics[c.forcedSpecies] = [6]int64{100, 1000, 2000}
+			settings := map[string]string{
+				"grade_ratio_enabled": "0", tunableTwoStageHuntEnabled: "0", "fish_hunt_enabled": "0",
+				"grade_pct_below": "0", "grade_pct_qualified": "100", "grade_pct_trophy": "0", "grade_pct_super": "0",
+				"two_stage_daily_below": "0", "two_stage_daily_qualified": "100", "two_stage_daily_trophy": "0", "two_stage_daily_super": "0",
+			}
+			if mode != "natural" {
+				settings[mode] = "1"
+			}
+			setGradeRatioTunables(t, s, s.DB, settings)
+			wantHunt := mode == tunableTwoStageHuntEnabled || mode == "fish_hunt_enabled"
+			roll := func(scale string) *RolledFish {
+				t.Helper()
+				setBaitRuleTunable(t, s, "fish_weight_scale", scale)
+				// 同一随机序列在四种路径下都能升档，且未触及鱼猎蓝冠上限。
+				rand.Seed(1001)
+				f := s.rollFishWithRules(rollGoldenLoc, "rule_neutral", 0, neutralFishingSkillBonus(), c)
+				if f == nil || f.Species != c.forcedSpecies || f.HuntStageKnown != wantHunt ||
+					f.Grade != gradeRatioGradeOf(f.WeightG, 100, 1000, 2000) {
+					t.Fatalf("scale=%s 发鱼模式或最终判档不符: %+v", scale, f)
+				}
+				return f
+			}
+			base, doubled := roll("1"), roll("2")
+			// 两次分别按整克取整，2 倍的差值至多 1g。
+			if delta := doubled.WeightG - 2*base.WeightG; delta < -1 || delta > 1 || doubled.Grade <= base.Grade {
+				t.Fatalf("2 倍体重应升档: %dg 档%d -> %dg 档%d", base.WeightG, base.Grade, doubled.WeightG, doubled.Grade)
+			}
 		})
 	}
 }
