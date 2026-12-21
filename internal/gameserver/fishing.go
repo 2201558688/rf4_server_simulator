@@ -2,6 +2,7 @@ package gameserver
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"fmt"
 	"math"
 	"math/rand"
@@ -57,6 +58,7 @@ type FishState struct {
 	// 3/10 只差请求体尾字节，已用实机样本对位（0x0e 上船、0x0f 下船）。
 	BoatBoardAt    int64
 	BoatOffAt      int64
+	CastID         string // 本杆入水扣料与投放的幂等标识，补排和重启时保留
 	CastTs         time.Time
 	FallTs         time.Time
 	FallSeen       bool
@@ -3770,6 +3772,7 @@ func (s *Server) scheduleBiteStateWithHook(sess *Session, st *FishState, preserv
 	pendingWear, hasPendingWear := rollFightWearLedgerLocked(st, st.GearGuid)
 	if resetCast || st.CastTs.IsZero() {
 		st.CastTs = now
+		st.CastID = cryptorand.Text()
 	}
 	if resetCast {
 		// 新的一杆：还没确认在水中，等 14/7 的 0x400。上一杆是否抛了 PVA 棒
