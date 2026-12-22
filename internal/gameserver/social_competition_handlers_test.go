@@ -302,11 +302,17 @@ func TestCompetitionObjectSettingsAndMembers(t *testing.T) {
 	created := env.invoke(t, 6, 4, proto.Args524(settings("", "Cup", 4)))
 	check(created, "Cup", 4, uid)
 	id := created.Fields[0].StrOr()
+	edited := env.invoke(t, 6, 5, proto.Args524(settings("", "Edited", 6)))
+	check(edited, "Edited", 6, uid)
+	if edited.Fields[0].StrOr() != id {
+		t.Fatal("无 ID 编辑不应切换场次")
+	}
 	changed := env.invoke(t, 6, 5, proto.Args524(settings(id, "Open", 8)))
 	check(changed, "Open", 8, uid)
 	env.sess.Userid = uid + 1
 	target := proto.Args524(proto.StrVal(id))
 	env.invoke(t, 6, 7, proto.Args524(proto.StrVal(id), proto.U32(1)))
+	env.invoke(t, 6, 5, proto.Args524(settings("", "Invalid", 1)))
 	env.invoke(t, 6, 10, target)
 	check(env.invoke(t, 6, 2, nil), "Open", 8, uid, uid+1)
 	listed := singleListItem(t, env.invoke(t, 6, 1, nil), "3")
@@ -319,7 +325,43 @@ func TestCompetitionObjectSettingsAndMembers(t *testing.T) {
 	check(env.invoke(t, 6, 2, nil), "Open", 8, uid)
 }
 
-func TestSoloCompetitionAbortNotification(t *testing.T) {
+func TestCompetitionEditCancelAndSoloStart(t *testing.T) {
+	t.Parallel()
+	const uid = 1000001
+	env := newDLineTestEnv(t, uid)
+	newRoom := func() string { return env.invoke(t, 6, 13, nil).Fields[0].StrOr() }
+	first := newRoom()
+	settings := wiregen.MustMakeObj("idmlhhjaepi", map[int]*proto.Value{
+		2: proto.StrVal("Edited"), 7: proto.U32(4), 8: proto.StrVal("level_001_lake"), 21: proto.U32(5),
+	})
+	if got := env.invoke(t, 6, 5, proto.Args524(settings)); got.Class != "idmlhhjaepi" || got.Fields[0].StrOr() != first {
+		t.Fatal("编辑后没有返回原场次")
+	}
+	env.invoke(t, 6, 8, proto.Args524())
+	if env.invoke(t, 6, 1, nil).ArgCount() != 0 || env.invoke(t, 6, 2, nil).Kind != proto.KindNull {
+		t.Fatal("取消后仍有旧房间或报名")
+	}
+	second := newRoom()
+	if _, _, err := env.db.JoinCompetition(t.Context(), second, uid+1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.db.StartSoloCompetition(t.Context(), second, uid); err != store.ErrCompetitionState {
+		t.Fatalf("多人房间不允许单人指令开赛: %v", err)
+	}
+	if _, err := env.db.LeaveCompetition(t.Context(), second, uid+1); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"开始聊天", "/start"} {
+		ctx := env.ctx(6, 11, proto.Args524(proto.StrVal(text)))
+		hCompetitionMessage(ctx)
+		room := env.invoke(t, 6, 2, nil)
+		if room.Fields[0].StrOr() != second || (room.Fields[3].Byte() == 2) != (text == "/start") {
+			t.Fatalf("单人赛状态不符: %q", text)
+		}
+	}
+}
+
+func TestCompetitionPanelNotifications(t *testing.T) {
 	t.Parallel()
 	const uid = 1000001
 	db := connectTestDB(t)
@@ -359,7 +401,15 @@ func TestSoloCompetitionAbortNotification(t *testing.T) {
 	if c.Class != "idmlhhjaepi" || c.Fields[7].U32() != 4 || c.Fields[23].Val.ArgCount() != 1 {
 		t.Fatal("创建后未收到正确的名额与报名记录")
 	}
-	if err := db.CreateCompetition(t.Context(), &store.Competition{ID: "stale", Owner: uid}, true); err != nil {
+	createdPush := singleListItem(t, nextMailTestPush(t, h, 6, 16), "524")
+	if createdPush.Fields[0].StrOr() != c.Fields[0].StrOr() || createdPush.Fields[23].Val.Items[0].Fields[2].Byte() != 2 {
+		t.Fatal("创建比赛后应同步组织者已准备的状态")
+	}
+	// 用旧版库中允许的重复报名构造历史存档。
+	if _, err := db.SQL.Exec("INSERT INTO competition(id,owner,state) VALUES('stale',?,1)", uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.Exec("INSERT INTO competition_member(comp_id,uid) VALUES('stale',?)", uid); err != nil {
 		t.Fatal(err)
 	}
 	request(1, 14, 3, river)
@@ -377,7 +427,34 @@ func TestSoloCompetitionAbortNotification(t *testing.T) {
 		t.Fatal("离开比赛应返回 null")
 	}
 	assertAbort(next.Fields[0].StrOr())
+	left := nextMailTestPush(t, h, 6, 17)
+	if left.ArgCodeStr() != "524" || left.ArgCount() != 2 || left.ArgItem(0).Class != "idmlhhjaepi" || left.ArgItem(1).Class != "kabpkpdlcbc" {
+		t.Fatalf("离场通知必须携带场次和成绩对象: %+v", left)
+	}
 	request(6, 8, 7)
+	assertNoMailTestPush(t, h)
+
+	c = request(6, 13, 8)
+	if c.Fields[1].U32() != uid {
+		t.Fatal("组织者应为创建玩家")
+	}
+	for i, ready := range []bool{false, true} {
+		request(6, 10, uint32(9+i), proto.Bool(ready))
+		update := singleListItem(t, nextMailTestPush(t, h, 6, 16), "524")
+		m := singleListItem(t, update.Fields[23].Val, "5")
+		if m.Fields[0].U32() != uid || m.Fields[2].Byte() != []byte{1, 2}[i] {
+			t.Fatalf("准备状态不符: %+v", m)
+		}
+	}
+	request(6, 12, 12, proto.U32(42))
+	assertNoMailTestPush(t, h)
+	request(6, 12, 13)
+	started := singleListItem(t, nextMailTestPush(t, h, 6, 16), "524")
+	if started.Fields[0].StrOr() != c.Fields[0].StrOr() || started.Fields[3].Byte() != 2 ||
+		started.Fields[4].Num == nil || *started.Fields[4].Num == 0 {
+		t.Fatalf("无参开赛未同步当前比赛及开始时间: %+v", started)
+	}
+	request(6, 12, 13)
 	assertNoMailTestPush(t, h)
 }
 
@@ -441,14 +518,15 @@ func TestCompetitionLeaveWithoutIDRespectsMembersAndState(t *testing.T) {
 
 	env.sess.Userid = 1
 	env.invoke(t, 6, 8, nil)
-	c, err := env.db.GetCompetition(t.Context(), id)
-	if err != nil || c.Owner != 2 || len(c.Members) != 1 || c.Members[0].UID != 2 {
-		t.Fatalf("创建者退出后应保留其余成员并转移队长: %+v err=%v", c, err)
+	if c, err := env.db.CompetitionForUser(t.Context(), 2); err != nil || c != nil {
+		t.Fatalf("组织者取消应解散整场比赛: %+v err=%v", c, err)
 	}
 	env.sess.Userid = 2
+	id = env.invoke(t, 6, 13, nil).Fields[0].StrOr()
+	target = proto.Args524(proto.StrVal(id))
 	env.invoke(t, 6, 12, target)
 	env.invoke(t, 6, 8, proto.Args524())
-	c, err = env.db.CompetitionForUser(t.Context(), 2)
+	c, err := env.db.CompetitionForUser(t.Context(), 2)
 	if err != nil || c == nil || c.ID != id || c.State != store.CompetitionRunning {
 		t.Fatalf("无参退出不应移除进行中的比赛: %+v err=%v", c, err)
 	}
@@ -485,8 +563,9 @@ func TestCompetitionHandlerLifecycleAndResults(t *testing.T) {
 	env.invoke(t, 6, 10, proto.Args524(proto.StrVal(compID)))
 	env.invoke(t, 6, 10, proto.Args524(proto.StrVal(compID)))
 	env.invoke(t, 6, 12, proto.Args524(proto.StrVal(compID)))
+	env.invoke(t, 6, 12, proto.Args524())
 	c, _ = env.db.GetCompetition(ctx, compID)
-	if c.State != store.CompetitionRegistration {
+	if c.State != store.CompetitionCreated {
 		t.Fatalf("non-owner changed state to %d", c.State)
 	}
 
@@ -507,7 +586,7 @@ func TestCompetitionHandlerLifecycleAndResults(t *testing.T) {
 		t.Fatalf("6/3 result shape=%+v", v)
 	}
 	first := v.Fields[0].Val.Items[0]
-	if *first.Fields[5].Num != 2 || *first.Fields[2].Num != 900 {
-		t.Fatalf("6/3 ranking first=%+v", first)
+	if first.Fields[5].U32() != 2 || first.Fields[2].U64() != 0 || first.Fields[4].Val.Fields[1].U32() != 900 || first.Fields[1].U32() != 0 {
+		t.Fatalf("6/3 首名 uid=%d 计分=%d 奖金=%d 冠军标记=%d", first.Fields[5].U32(), first.Fields[4].Val.Fields[1].U32(), first.Fields[2].U64(), first.Fields[1].U32())
 	}
 }
