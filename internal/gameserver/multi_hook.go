@@ -276,7 +276,7 @@ func (s *Server) rollExtraFishForRig(ctx context.Context, uid int64, gearGUID, l
 			capKg = own
 		}
 		cc := c
-		cc.forcedSpecies = "" // 额外鱼由各自钩位的饵决定，不沿用主鱼预抽锁。
+		cc.forcedSpecies, cc.forcedHook, cc.forcedBaitGUIDs = "", "", nil // 额外鱼由各自钩位的饵决定，不沿用主鱼预抽锁。
 		cc.baits = baits
 		cc.hook = selected
 		// 路亚族的饵效控速在主鱼路径按钩位实时判定，额外鱼也必须同口径；
@@ -298,6 +298,7 @@ func (s *Server) rollExtraFishForRig(ctx context.Context, uid int64, gearGUID, l
 		f.LocChannel = primary.LocChannel
 		f.DepthCM = primary.DepthCM
 		f.SurfaceBite = primary.SurfaceBite
+		f.FightBiteLayer = primary.FightBiteLayer
 		f.OnBoat = primary.OnBoat
 		f.Drift = primary.Drift
 		f.CastM = primary.CastM
