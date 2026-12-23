@@ -215,7 +215,7 @@ func defaultFishEcology(key string) fishEcologyProfile {
 	})
 	if profile, ok := fishEcologyDefs[key]; ok {
 		if profile.Source == "" {
-			profile.Source = "local-sim:deterministic-v3"
+			profile.Source = builtInEcologySource
 		}
 		return profile
 	}
@@ -308,7 +308,17 @@ func (s *Server) fishLayerWeight(ctx context.Context, key string, c fishRollCont
 	if !p.Enabled {
 		return 0
 	}
-	return s.fishLayerWeightProfile(p, c)
+	return s.fishLayerWeightProfile(naturalLayerProfile(p), c)
+}
+
+// effectiveFishEcology 在逐鱼种生态开启时用自然习性表校正内置档案的水层。
+// 关闭生态或管理员自定义档案时保持原值。
+func (s *Server) effectiveFishEcology(ctx context.Context, c fishRollContext, key string) fishEcologyProfile {
+	p := s.cachedFishEcology(ctx, c, key)
+	if s.tunableF("fish_ecology_enabled", 0) == 1 {
+		return naturalLayerProfile(p)
+	}
+	return p
 }
 
 // fishLayerWeightProfile 按当前钓法水层与鱼种区间计算软匹配权重：
@@ -346,7 +356,7 @@ func (s *Server) fishBiteEnvironmentWeightEx(ctx context.Context, key string, c 
 	if s.tunableF("fish_ecology_enabled", 0) != 1 {
 		return 1
 	}
-	p := s.cachedFishEcology(ctx, c, key)
+	p := s.effectiveFishEcology(ctx, c, key)
 	if !p.Enabled {
 		return 0
 	}
@@ -463,8 +473,8 @@ func fishDielWeight(profile fishEcologyProfile, hour int64) float64 {
 	if half := dielHalf(bit); half != "" && fishDielBlockedFor(profile.FishKey, half) {
 		weight = math.Min(weight, fishDielBlockedCap)
 	}
-	// 少数夜行鱼种在图鉴里没有条目，但白天基本不咬，单独兜住昼段。
-	if bit == 2 && strictNocturnalFish[profile.FishKey] {
+	// 少数夜行鱼种在图鉴里没有条目，但白天基本不咬，单独兜住整个白天。
+	if dielHalf(bit) == "day" && strictNocturnalFish[profile.FishKey] {
 		weight = math.Min(weight, fishDielNocturnalDayCap)
 	}
 	return weight
